@@ -149,7 +149,7 @@ spec:
       image:
         repository: ghcr.io/gdcs-dev/xb10
         tag: dev
-        pullPolicy: always-pull
+        pullPolicy: build-if-missing
         buildContext: services/xb10
         containerfile: services/xb10/Containerfile
         platforms: [linux/arm64]
