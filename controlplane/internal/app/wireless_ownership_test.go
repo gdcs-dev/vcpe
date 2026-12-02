@@ -42,11 +42,16 @@ func (fn wirelessEnsurerFunc) GC(context.Context, []string, bool) (hwsim.GCResul
 	return hwsim.GCResult{}, nil
 }
 
+func (fn wirelessEnsurerFunc) ReclaimOrphans(context.Context, []string) ([]string, error) {
+	return nil, nil
+}
+
 type wirelessManagerStub struct {
 	ensure  wirelessEnsurerFunc
 	list    func(context.Context) ([]hwsim.ListEntry, error)
 	release func(context.Context, string) (hwsim.ReleaseResult, error)
 	gc      func(context.Context, []string, bool) (hwsim.GCResult, error)
+	reclaim func(context.Context, []string) ([]string, error)
 }
 
 func (stub wirelessManagerStub) EnsureForContainer(ctx context.Context, inspector hwsim.ContainerPIDInspector, container string, request hwsim.EnsureRequest) (hwsim.EnsureResult, error) {
@@ -69,6 +74,13 @@ func (stub wirelessManagerStub) GC(ctx context.Context, keep []string, allowEmpt
 		return hwsim.GCResult{}, nil
 	}
 	return stub.gc(ctx, keep, allowEmpty)
+}
+
+func (stub wirelessManagerStub) ReclaimOrphans(ctx context.Context, names []string) ([]string, error) {
+	if stub.reclaim == nil {
+		return nil, nil
+	}
+	return stub.reclaim(ctx, names)
 }
 
 type fixedPIDInspector int
@@ -613,6 +625,84 @@ func TestReconcileWirelessReleasesReturnedRadioBeforeEnsure(t *testing.T) {
 	}
 }
 
+func TestReconcileWirelessReclaimsOnlyUntrackedRadiosBeforeEnsure(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		tracked []hwsim.ListEntry
+		want    string
+	}{
+		{
+			name:    "untracked name is reclaimed first",
+			tracked: []hwsim.ListEntry{{Record: hwsim.Radio{Name: "vcpe-neighbor", Lifecycle: "ready"}}},
+			want:    "reclaim:vcpe-radio,ensure:vcpe-radio",
+		},
+		{
+			name:    "tracked name is left to the manager",
+			tracked: []hwsim.ListEntry{{Record: hwsim.Radio{Name: "vcpe-radio", Lifecycle: "ready"}}},
+			want:    "ensure:vcpe-radio",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, err := persist.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			deployment := wirelessOwnershipPlan()
+			if _, _, err := prepareWirelessOwnership(store, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			var events []string
+			manager := wirelessManagerStub{
+				list: func(context.Context) ([]hwsim.ListEntry, error) { return test.tracked, nil },
+				ensure: func(_ context.Context, _ hwsim.ContainerPIDInspector, _ string, request hwsim.EnsureRequest) (hwsim.EnsureResult, error) {
+					events = append(events, "ensure:"+request.Name)
+					return hwsim.EnsureResult{}, nil
+				},
+				release: func(_ context.Context, name string) (hwsim.ReleaseResult, error) {
+					events = append(events, "release:"+name)
+					return hwsim.ReleaseResult{Name: name, Released: true}, nil
+				},
+				reclaim: func(_ context.Context, names []string) ([]string, error) {
+					events = append(events, "reclaim:"+strings.Join(names, "+"))
+					return names, nil
+				},
+			}
+			if err := reconcileWireless(context.Background(), store, deployment, nil, manager, fixedPIDInspector(42)); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(events, ","); got != test.want {
+				t.Fatalf("events = %s, want %s", got, test.want)
+			}
+		})
+	}
+}
+
+func TestReconcileWirelessStopsWhenOrphanReclaimFails(t *testing.T) {
+	store, err := persist.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	deployment := wirelessOwnershipPlan()
+	if _, _, err := prepareWirelessOwnership(store, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	manager := wirelessManagerStub{
+		ensure: func(context.Context, hwsim.ContainerPIDInspector, string, hwsim.EnsureRequest) (hwsim.EnsureResult, error) {
+			t.Fatal("ensure ran after a failed reclaim")
+			return hwsim.EnsureResult{}, nil
+		},
+		reclaim: func(context.Context, []string) ([]string, error) {
+			return nil, errors.New("machine unreachable")
+		},
+	}
+	err = reconcileWireless(context.Background(), store, deployment, nil, manager, fixedPIDInspector(42))
+	if err == nil || !strings.Contains(err.Error(), "reclaim orphaned wireless radios: machine unreachable") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestReconcileWirelessScaleToZeroReleasesRadioAndGroup(t *testing.T) {
 	store, err := persist.Open(t.TempDir())
 	if err != nil {
@@ -1044,7 +1134,7 @@ func TestWirelessApplyDownApplyOrdersPhasesAndRecordsSuccess(t *testing.T) {
 	if _, err := runApply(applyOptions); err != nil {
 		t.Fatal(err)
 	}
-	want := "compose-up,ensure,gc,compose-up,ensure,gc,compose-down,release,networks,compose-up,ensure,gc"
+	want := "compose-up,ensure,gc,compose-up,ensure,gc,release,compose-down,networks,compose-up,ensure,gc"
 	if strings.Join(events, ",") != want {
 		t.Fatalf("lifecycle events = %v, want %s", events, want)
 	}
@@ -1109,20 +1199,30 @@ func TestWirelessApplyRecordsPartialEnsureFailureAndRetainsState(t *testing.T) {
 	}
 }
 
-func TestDownOrdersContainersRadiosNetworksAndStateCleanup(t *testing.T) {
+func TestDownReleasesRadiosBeforeContainersThenReclaimsAndCleansState(t *testing.T) {
 	stateRoot := seedWirelessDownState(t)
+	radioName := plan.RadioManagerName("edge", "gateway", 0, "ap")
 	var events []string
 	manager := wirelessManagerStub{
 		release: func(_ context.Context, name string) (hwsim.ReleaseResult, error) {
 			events = append(events, "radios")
 			return hwsim.ReleaseResult{Name: name, Released: true}, nil
 		},
+		reclaim: func(_ context.Context, names []string) ([]string, error) {
+			events = append(events, "reclaim")
+			if !reflect.DeepEqual(names, []string{radioName}) {
+				t.Fatalf("reclaim names = %v, want [%s]", names, radioName)
+			}
+			return nil, nil
+		},
 	}
 	stubWirelessDownAdapters(t, &events, manager)
 	if _, err := runDown(Options{Command: "down", Name: "edge", StateRoot: stateRoot}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(events, ",") != "compose-down,radios,networks" {
+	// Radios go while the containers' namespaces are alive; a stopped
+	// container's namespace can hide its radio from the manager.
+	if strings.Join(events, ",") != "radios,compose-down,reclaim,networks" {
 		t.Fatalf("teardown events = %v", events)
 	}
 	store, err := persist.Open(stateRoot)
@@ -1154,7 +1254,9 @@ func TestDownRetainsWirelessStateWhenReleaseFails(t *testing.T) {
 	if _, err := runDown(Options{Command: "down", Name: "edge", StateRoot: stateRoot}); err == nil || !strings.Contains(err.Error(), "release unavailable") {
 		t.Fatalf("error = %v", err)
 	}
-	if strings.Join(events, ",") != "compose-down,radios" {
+	// A failed release stops before the containers, so a retry still finds
+	// the radios in their live namespaces.
+	if strings.Join(events, ",") != "radios" {
 		t.Fatalf("teardown events = %v", events)
 	}
 	store, err := persist.Open(stateRoot)
@@ -1183,7 +1285,7 @@ func TestDownRetainsWirelessStateWhenReleaseFails(t *testing.T) {
 	if _, err := runDown(Options{Command: "down", Name: "edge", StateRoot: stateRoot}); err != nil {
 		t.Fatalf("retry down: %v", err)
 	}
-	if strings.Join(events, ",") != "compose-down,radios,compose-down,radios,networks" {
+	if strings.Join(events, ",") != "radios,radios,compose-down,networks" {
 		t.Fatalf("retry teardown events = %v", events)
 	}
 	store, err = persist.Open(stateRoot)
@@ -1193,6 +1295,37 @@ func TestDownRetainsWirelessStateWhenReleaseFails(t *testing.T) {
 	defer store.Close()
 	if _, exists, err := store.WirelessGroup("edge"); err != nil || exists {
 		t.Fatalf("group after retry: exists=%t error=%v", exists, err)
+	}
+}
+
+func TestDownRetainsWirelessStateWhenOrphanReclaimFails(t *testing.T) {
+	stateRoot := seedWirelessDownState(t)
+	var events []string
+	manager := wirelessManagerStub{
+		release: func(_ context.Context, name string) (hwsim.ReleaseResult, error) {
+			events = append(events, "radios")
+			return hwsim.ReleaseResult{Name: name, Released: true}, nil
+		},
+		reclaim: func(context.Context, []string) ([]string, error) {
+			events = append(events, "reclaim")
+			return nil, errors.New("delete radio: operation not permitted")
+		},
+	}
+	stubWirelessDownAdapters(t, &events, manager)
+	if _, err := runDown(Options{Command: "down", Name: "edge", StateRoot: stateRoot}); err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Join(events, ",") != "radios,compose-down,reclaim" {
+		t.Fatalf("teardown events = %v", events)
+	}
+	store, err := persist.Open(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	// The radio records survive, so a retried down reclaims the same names.
+	if radios, err := store.ListWirelessRadios("edge"); err != nil || len(radios) != 1 {
+		t.Fatalf("retained radios = %#v, error = %v", radios, err)
 	}
 }
 

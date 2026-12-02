@@ -338,8 +338,31 @@ func runDown(opts Options) (daemon.CommandResponse, error) {
 		return daemon.CommandResponse{}, err
 	}
 
-	// Tear down containers first so their PHYs return to the machine namespace.
 	if !skipRuntime() {
+		radios, err := ps.ListWirelessRadios(opts.Name)
+		if err != nil {
+			_ = ps.FinishOperation(opID, "failed", err.Error())
+			return daemon.CommandResponse{}, err
+		}
+		// Release radios while their containers still run. The manager finds a
+		// radio only in the live namespace it recorded or in the machine
+		// namespace. A stopped container's namespace can outlive the container
+		// for minutes (sockets and other references keep it until the kernel
+		// frees it), hiding the radio: a release then reports it already
+		// absent and drops the record, and the PHY later reappears in the
+		// machine namespace, untracked, with all its interfaces.
+		var manager wirelessRadioManager
+		if len(radios) > 0 {
+			manager, err = newWirelessManager(context.Background())
+			if err != nil {
+				_ = ps.FinishOperation(opID, "failed", err.Error())
+				return daemon.CommandResponse{}, err
+			}
+			if err := releaseDeploymentRadios(context.Background(), ps, opts.Name, manager); err != nil {
+				_ = ps.FinishOperation(opID, "failed", err.Error())
+				return daemon.CommandResponse{}, err
+			}
+		}
 		if err := teardownComposeLifecycle(context.Background(), opts.StateRoot, opts.Name, serviceNames); err != nil {
 			_ = ps.FinishOperation(opID, "failed", err.Error())
 			return daemon.CommandResponse{}, err
@@ -348,18 +371,15 @@ func runDown(opts Options) (daemon.CommandResponse, error) {
 			_ = ps.FinishOperation(opID, "failed", err.Error())
 			return daemon.CommandResponse{}, err
 		}
-		radios, err := ps.ListWirelessRadios(opts.Name)
-		if err != nil {
-			_ = ps.FinishOperation(opID, "failed", err.Error())
-			return daemon.CommandResponse{}, err
-		}
-		if len(radios) > 0 {
-			manager, err := newWirelessManager(context.Background())
-			if err != nil {
-				_ = ps.FinishOperation(opID, "failed", err.Error())
-				return daemon.CommandResponse{}, err
+		if manager != nil {
+			// Delete any of this deployment's radios already back in the
+			// machine namespace without a record, such as one a container
+			// that had stopped before this teardown left behind.
+			names := make([]string, 0, len(radios))
+			for _, radio := range radios {
+				names = append(names, radio.ManagerName)
 			}
-			if err := releaseDeploymentRadios(context.Background(), ps, opts.Name, manager); err != nil {
+			if err := reclaimOrphanedRadios(context.Background(), manager, names); err != nil {
 				_ = ps.FinishOperation(opID, "failed", err.Error())
 				return daemon.CommandResponse{}, err
 			}

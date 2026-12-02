@@ -986,7 +986,26 @@ var newHWSIMClient hwsim.ClientFactory = func(ctx context.Context) (*hwsim.Clien
 	return hwsim.NewClient(transport), nil
 }
 var newWirelessManager = func(ctx context.Context) (wirelessRadioManager, error) {
-	return newHWSIMClient(ctx)
+	client, err := newHWSIMClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orphans, err := hwsim.NewOrphanReclaimer()
+	if err != nil {
+		return nil, err
+	}
+	return machineWirelessManager{Client: client, orphans: orphans}, nil
+}
+
+// machineWirelessManager pairs the hwsim manager with the reclaimer for radios
+// the manager has lost track of.
+type machineWirelessManager struct {
+	*hwsim.Client
+	orphans *hwsim.OrphanReclaimer
+}
+
+func (m machineWirelessManager) ReclaimOrphans(ctx context.Context, names []string) ([]string, error) {
+	return m.orphans.Reclaim(ctx, names)
 }
 
 type rfBaselineInstaller interface {
@@ -1197,6 +1216,9 @@ type wirelessRadioManager interface {
 	List(context.Context) ([]hwsim.ListEntry, error)
 	Release(context.Context, string) (hwsim.ReleaseResult, error)
 	GC(context.Context, []string, bool) (hwsim.GCResult, error)
+	// ReclaimOrphans deletes the named radios that sit in the machine
+	// namespace without a manager record, returning the names it deleted.
+	ReclaimOrphans(context.Context, []string) ([]string, error)
 }
 
 type wirelessEnsureIntent struct {
@@ -1244,10 +1266,24 @@ func reconcileWireless(ctx context.Context, store *persist.Store, deployment pla
 		return fmt.Errorf("list wireless radios before ensure: %w", err)
 	}
 	returned := make(map[string]bool)
+	tracked := make(map[string]bool, len(entries))
 	for _, entry := range entries {
+		tracked[entry.Record.Name] = true
 		if entry.Record.Lifecycle == "returned" {
 			returned[entry.Record.Name] = true
 		}
+	}
+	// A radio leaked by an earlier teardown keeps the name derived for this
+	// one but has no manager record, so ensure could neither reuse nor replace
+	// it. Delete such radios before attaching.
+	untracked := make([]string, 0, len(intents))
+	for _, intent := range intents {
+		if !tracked[intent.request.Name] {
+			untracked = append(untracked, intent.request.Name)
+		}
+	}
+	if err := reclaimOrphanedRadios(ctx, manager, untracked); err != nil {
+		return err
 	}
 	for _, intent := range intents {
 		if returned[intent.request.Name] {
@@ -1268,6 +1304,20 @@ func reconcileWireless(ctx context.Context, store *persist.Store, deployment pla
 		if err := store.ReleaseWirelessGroup(deployment.Name); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func reclaimOrphanedRadios(ctx context.Context, manager wirelessRadioManager, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	reclaimed, err := manager.ReclaimOrphans(ctx, names)
+	if err != nil {
+		return fmt.Errorf("reclaim orphaned wireless radios: %w", err)
+	}
+	for _, name := range reclaimed {
+		fmt.Fprintf(os.Stderr, "warn: deleted orphaned wireless radio %s left in the machine namespace by an earlier teardown\n", name)
 	}
 	return nil
 }
