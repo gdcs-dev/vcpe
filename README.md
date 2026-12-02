@@ -151,8 +151,8 @@ not by editing the planner or renderer.
 `webconfig` supplies Gateway's bundled `webcfg` client with MessagePack
 subdocuments from `http://webconfig:9000/api/v1/device/{mac}/config`. It uses
 ephemeral in-container SQLite state and has authentication and external
-connectors disabled. Any device gets the development fixture (`privatessid`
-for all three bands, `otelagent`): it is stored for a device on its first
+connectors disabled. Any device gets the development fixture, a
+`privatessid` for all three bands: it is stored for a device on its first
 request, unless subdocs were already stored for it. It is only for
 isolated local development and testing; it MUST NOT be used as a production
 deployment pattern.

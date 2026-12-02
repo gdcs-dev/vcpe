@@ -36,12 +36,13 @@ for mac in 02:00:00:00:00:01 02446bc1b416; do
     grep --quiet -i '^Content-Type: multipart/mixed' "$response.headers"
     grep --quiet 'privatessid' "$response"
     # privatessid must be a complete tri-band document (OneWifi rejects it
-    # otherwise) and, like otelagent, a blob: "dataType" 12, which Go msgpack
-    # writes as int64 (0xd3, seven zero bytes, 0x0c).
+    # otherwise) and a blob: "dataType" 12, which Go msgpack writes as int64
+    # (0xd3, seven zero bytes, 0x0c). It is the fixture's only subdoc.
     for key in private_ssid_2g private_ssid_5g private_ssid_6g \
         private_security_2g private_security_5g private_security_6g; do
         grep --quiet "$key" "$response"
     done
     blobs=$(LC_ALL=C tr -d '\000' <"$response" | LC_ALL=C grep --text --only-matching $'dataType\xd3\x0c' | wc -l)
-    [ "$blobs" -eq 2 ]
+    [ "$blobs" -eq 1 ]
+    ! grep --quiet otelagent "$response"
 done

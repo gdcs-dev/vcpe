@@ -2,7 +2,7 @@
 // upstream rdkcentral/webconfig server (router, handlers, SQLite store) with
 // one addition. The first time a device asks for its configuration
 // (GET /api/v1/device/{mac}/config) and the store has no subdocs for it, the
-// development fixture (privatessid, otelagent) is stored for that device, so
+// development fixture (privatessid) is stored for that device, so
 // any gateway gets the fixture without being configured here. Subdocs stored
 // for a device before its first request are left alone.
 package main
@@ -28,24 +28,6 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/vmihailenco/msgpack"
 )
-
-// Fixture agent.yaml delivered as the seeded "otelagent" subdoc. Structurally
-// valid per otelagent-webconfig-bridge's validate.c (node.client_id non-empty,
-// node.otlp.endpoint starting with "http", node.otlp.bearer_credential_path
-// starting with "/", collectors a sequence).
-const otelAgentYAMLFixture = `node:
-  client_id: vcpe-gateway
-  topic_prefix: rdk
-  server_url: http://127.0.0.1:4318
-  otlp:
-    endpoint: http://127.0.0.1:4318/v1/metrics
-    bearer_credential_path: /run/rdk-otel/agent-token
-collectors:
-  - topic: mem_info
-    source: {kind: file, path: /proc/meminfo}
-    parser: kv_colon
-    kb_to_bytes: true
-`
 
 func main() {
 	configFile := flag.String("f", "/etc/webconfig/webconfig.conf", "WebConfig HOCON file")
@@ -147,25 +129,16 @@ func (s *fixtureSeeder) ensureFixture(pathMAC string) error {
 }
 
 func seedFixture(client db.DatabaseClient, mac string) error {
-	privateWiFi, err := fixturePayload()
+	payload, err := fixturePayload()
 	if err != nil {
 		return err
 	}
-	otelAgent, err := otelAgentFixturePayload()
-	if err != nil {
+	version := util.GetMurmur3Hash(payload)
+	state := common.PendingDownload
+	updatedTime := 0
+	document := common.NewSubDocument(payload, &version, &state, &updatedTime, nil, nil)
+	if err := client.SetSubDocument(mac, "privatessid", document); err != nil {
 		return err
-	}
-	for _, subdoc := range []struct {
-		name    string
-		payload []byte
-	}{{"privatessid", privateWiFi}, {"otelagent", otelAgent}} {
-		version := util.GetMurmur3Hash(subdoc.payload)
-		state := common.PendingDownload
-		updatedTime := 0
-		document := common.NewSubDocument(subdoc.payload, &version, &state, &updatedTime, nil, nil)
-		if err := client.SetSubDocument(mac, subdoc.name, document); err != nil {
-			return err
-		}
 	}
 	fullDocument, err := client.GetDocument(mac)
 	if err != nil {
@@ -214,21 +187,6 @@ func privateWiFiFixture() common.EmbeddedPrivateWifi {
 		Security5g: security("WPA3-Personal-Transition"),
 		Security6g: security("WPA3-Personal"),
 	}
-}
-
-// otelAgentFixturePayload builds the wire format the on-device webconfig
-// client's isRbusListener/blob path expects: an inner {"agent_yaml": "..."}
-// map delivered as a WDMP_BLOB-typed TR181 parameter named "otelagent".
-func otelAgentFixturePayload() ([]byte, error) {
-	inner, err := msgpack.Marshal(map[string]string{"agent_yaml": otelAgentYAMLFixture})
-	if err != nil {
-		return nil, err
-	}
-	return msgpack.Marshal(common.TR181Output{Parameters: []common.TR181Entry{{
-		Name:     "otelagent",
-		Value:    string(inner),
-		DataType: common.TR181Blob,
-	}}})
 }
 
 func failIf(err error) {
