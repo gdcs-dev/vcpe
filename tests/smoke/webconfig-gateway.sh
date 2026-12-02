@@ -20,7 +20,22 @@ vcpe="$repo_root/controlplane/bin/vcpe"
 state_root=$(mktemp -d)
 
 export deployment manifest manifest_source
-ruby -ryaml -e 'document = YAML.load_file(ENV.fetch("manifest_source")); document.fetch("metadata")["name"] = ENV.fetch("deployment"); File.write(ENV.fetch("manifest"), YAML.dump(document))'
+# The example lab has no WebConfig service; add one ahead of the Gateway.
+ruby -ryaml -e '
+document = YAML.load_file(ENV.fetch("manifest_source"))
+document.fetch("metadata")["name"] = ENV.fetch("deployment")
+services = document.fetch("spec").fetch("services")
+unless services.any? { |service| service["type"] == "webconfig" }
+  gateway = services.index { |service| service["type"] == "gateway" } || services.length
+  services.insert(gateway, {
+    "name" => "webconfig", "type" => "webconfig", "replicas" => 1,
+    "image" => { "repository" => "ghcr.io/gdcs-dev/webconfig", "tag" => "dev",
+                 "pullPolicy" => "build-if-missing", "buildContext" => "services/webconfig" },
+    "interfaces" => [{ "role" => "mgmt" }],
+    "dependsOn" => ["bng"],
+  })
+end
+File.write(ENV.fetch("manifest"), YAML.dump(document))'
 
 cleanup() {
     "$vcpe" down --name "$deployment" --state-root "$state_root" --force >/dev/null 2>&1 || true
@@ -81,16 +96,21 @@ podman cp "$deployment-gateway-1:/tmp/webconfig-response" "$response"
 grep --quiet -i '^Content-Type: multipart/mixed' "$headers"
 grep --quiet 'privatessid' "$response"
 
+# The Gateway's webcfg client syncs on its own after boot; ForceSync makes it
+# fetch again in case that happened before WebConfig answered. webcfg sets the
+# privatessid blob (base64 MessagePack) on Device.WiFi.Private. Nothing on the
+# Gateway applies it to the SSIDs, so the check stops at the stored blob.
 podman exec "$deployment-gateway-1" rbuscli -s Device.X_RDK_WebConfig.ForceSync string root >/dev/null
-ssid=""
+private=""
 for _ in {1..60}; do
-    ssid=$(podman exec "$deployment-gateway-1" rbuscli -g Device.WiFi.SSID.1.SSID 2>/dev/null || true)
-    [[ "$ssid" == *"vcpe-private"* ]] && break
+    private=$(podman exec "$deployment-gateway-1" sh -c \
+        'rbuscli -g Device.WiFi.Private 2>/dev/null | tail -n 1 | base64 -d 2>/dev/null' | LC_ALL=C tr -d '\000' || true)
+    [[ "$private" == *"private_ssid_2g"*"vcpe-private"* ]] && break
     sleep 2
 done
-if [[ "$ssid" != *"vcpe-private"* ]]; then
-    echo "Gateway webcfg client did not apply the seeded privatessid fixture: $ssid" >&2
+if [[ "$private" != *"private_ssid_2g"*"vcpe-private"* ]]; then
+    echo "Gateway webcfg client did not set the privatessid fixture on Device.WiFi.Private" >&2
     exit 1
 fi
 
-echo "PASS: WebConfig no-auth multipart download, BNG DNS, and Gateway webcfg application verified"
+echo "PASS: WebConfig no-auth multipart download, BNG DNS, and Gateway webcfg privatessid delivery verified"
