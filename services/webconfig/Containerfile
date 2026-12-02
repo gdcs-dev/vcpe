@@ -21,10 +21,10 @@ RUN git init /src \
    && git checkout --detach FETCH_HEAD
 
 WORKDIR /src
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/webconfig ./main.go
-
-COPY bootstrap/main.go /src/cmd/vcpe-bootstrap/main.go
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/webconfig-bootstrap ./cmd/vcpe-bootstrap
+# server/main.go replaces upstream's main.go: the same upstream server, which
+# also stores the development fixture for each device on its first request.
+COPY server/main.go /src/cmd/vcpe-webconfig/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/webconfig ./cmd/vcpe-webconfig
 
 ##############################################################################
 # Stage 2: Runtime image
@@ -44,7 +44,6 @@ RUN apt-get update && \
    rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /out/webconfig /usr/local/bin/webconfig
-COPY --from=builder /out/webconfig-bootstrap /usr/local/bin/webconfig-bootstrap
 COPY container/webconfig.conf /etc/webconfig/webconfig.conf
 COPY container/entrypoint.sh /usr/local/bin/webconfig-entrypoint
 COPY container/health-probe.sh /usr/local/bin/webconfig-health-probe
@@ -52,12 +51,9 @@ COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/v
 
 RUN chmod 0755 \
    /usr/local/bin/webconfig \
-   /usr/local/bin/webconfig-bootstrap \
    /usr/local/bin/webconfig-entrypoint \
    /usr/local/bin/webconfig-health-probe \
    /usr/local/bin/vcpe-healthd
-
-ENV WEBCONFIG_GATEWAY_MAC=02:00:00:00:00:01
 
 LABEL org.opencontainers.image.source="${WEBCONFIG_REPOSITORY}" \
       org.opencontainers.image.revision="${WEBCONFIG_REVISION}" \

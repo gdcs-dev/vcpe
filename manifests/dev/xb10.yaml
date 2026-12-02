@@ -55,7 +55,9 @@ spec:
   # on that band (private_ssid_2g/5g/6g): its SSID and passphrase come from
   # the network and secret here, its BSSID from vCPE. OneWifi keeps its own
   # security mode (WPA3-Personal on 6 GHz, WPA3-Personal-Transition on
-  # 2.4/5 GHz), which a wpa3-personal client joins.
+  # 2.4/5 GHz), which a wpa3-personal client joins. The SSID and passphrase
+  # match the webconfig service's privatessid fixture, which the XB10 applies
+  # on its first sync, so the network stays the same.
   wirelessMedia:
     - { name: rf24, band: 2.4ghz, channel: 1, widthMHz: 20 }
     - { name: rf5, band: 5ghz, channel: 36, widthMHz: 20 }
@@ -63,7 +65,7 @@ spec:
   wirelessNetworks:
     - {
         name: private,
-        ssid: xb10-private,
+        ssid: vcpe-private,
         security: wpa3-personal,
         passphraseSecretRef: xb10-wifi,
       }
