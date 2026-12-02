@@ -491,9 +491,12 @@ func renderDnsmasqConf(ipByRole map[string]string, input render.Input) string {
 		break
 	}
 
+	// The WebConfig service also serves XConf under the name xconfwebconfig.
 	if alias := webConfigAlias(input.Service.Instances[0], dep); alias != "" {
-		fmt.Fprintf(&b, "cname=webconfig,%s\n", alias)
-		fmt.Fprintf(&b, "cname=webconfig.dns.podman,%s\n", alias)
+		for _, name := range []string{"webconfig", "xconfwebconfig"} {
+			fmt.Fprintf(&b, "cname=%s,%s\n", name, alias)
+			fmt.Fprintf(&b, "cname=%s.dns.podman,%s\n", name, alias)
+		}
 	}
 	return b.String()
 }

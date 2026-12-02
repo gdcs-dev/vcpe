@@ -16,6 +16,11 @@ import (
 // TypeName is the manifest discriminator for WebConfig.
 const TypeName = "webconfig"
 
+// XConfAlias is the second name the service answers to: its image also runs
+// the XConf data service (rdkcentral/xconfwebconfig), and gateways reach it as
+// http://xconfwebconfig:9000/... .
+const XConfAlias = "xconfwebconfig"
+
 type serviceType struct{ typeregistry.BaseServiceType }
 
 var (
@@ -77,7 +82,7 @@ func renderInstance(_ context.Context, input render.Input, _ struct{}) (render.R
 		service["ports"] = append([]string(nil), input.Service.Ports...)
 	}
 	serviceNetworks, _ := service["networks"].(map[string]any)
-	servicetemplate.AddFirstInstanceNetworkAliases(instance, serviceNetworks, "mgmt", []string{TypeName})
+	servicetemplate.AddFirstInstanceNetworkAliases(instance, serviceNetworks, "mgmt", []string{TypeName, XConfAlias})
 	servicetemplate.AttachHealthPublication(input, instance, input.HealthPorts[instance.Index], 9878, networks, serviceNetworks, service)
 
 	instanceName := instance.ComposeServiceName(input.Service.Name)

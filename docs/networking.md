@@ -254,10 +254,12 @@ Aardvark-derived management records therefore cannot remove active device
 leases, and DHCP callbacks cannot remove management aliases.
 
 When a singleton `webconfig` service and BNG share a managed `mgmt` network,
-BNG also resolves `webconfig` and `webconfig.dns.podman` to WebConfig's first
-instance alias. Gateway's bundled `webcfg` client uses this route for its
-development-only MessagePack download. No WebConfig alias is published across
-different deployment management networks.
+BNG also resolves `webconfig`, `xconfwebconfig` and their `.dns.podman` forms
+to WebConfig's first instance alias. Gateway's bundled `webcfg` client uses
+this route for its development-only MessagePack download, and its XConf
+clients reach the XConf data service the same container runs as
+`xconfwebconfig`. No WebConfig alias is published across different
+deployment management networks.
 
 ## Canonical interface environment contract
 

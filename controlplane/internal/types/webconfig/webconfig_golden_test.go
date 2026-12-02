@@ -57,6 +57,7 @@ func TestWebConfigGoldenCompose(t *testing.T) {
 		"image: ghcr.io/gdcs-dev/webconfig:dev",
 		"name: edge-mgmt",
 		"- webconfig",
+		"- xconfwebconfig",
 		"9000:9000",
 		"127.0.0.1:47000:9878",
 	} {

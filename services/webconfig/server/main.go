@@ -12,6 +12,10 @@
 //     events, come back through a caduceus webhook (POST /vcpe/webpa-events)
 //     and update each subdoc's state, as upstream does from Kafka
 //     (webpa_events.go).
+//
+// The container also runs the XConf data service, reached through this
+// server's port (xconf.go), and serves both over HTTPS with client
+// certificates on :9443 (tls.go).
 package main
 
 import (
@@ -73,6 +77,7 @@ func main() {
 		next:    server.GetRouter(false),
 		seen:    map[string]bool{},
 	})
+	handleXconf(mux)
 	server.Handler = mux
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -82,6 +87,9 @@ func main() {
 		<-ctx.Done()
 		_ = server.Shutdown(context.Background())
 	}()
+	if err := startTLS(ctx, mux); err != nil {
+		log.Errorf("HTTPS not started: %v", err)
+	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		failIf(err)
 	}

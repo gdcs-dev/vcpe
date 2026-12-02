@@ -163,9 +163,32 @@ set of subdocs a real XB10 received (`privatessid`, `homessid`, `lan`, `wan`,
 passphrase `vcpe-development-only`, locally administered MACs, and no
 `hotspot` (operator endpoints). `scripts/webconfig-load-capture` makes such a
 fixture from a captured WebConfig response (`--export`), or stores the
-sanitized subdocs for a running gateway. It is only for
-isolated local development and testing; it MUST NOT be used as a production
-deployment pattern.
+sanitized subdocs for a running gateway.
+
+The same container also runs the XConf data service
+(`rdkcentral/xconfwebconfig`: firmware, RFC feature control, DCM/log upload
+and Telemetry 2.0 settings) on its own single-node Cassandra, which, like
+the SQLite store, starts empty. The service answers to `xconfwebconfig` as
+well as `webconfig`; requests for XConf's paths (`/xconf/`,
+`/estbfirmware/`, `/featureControl/`, `/loguploader/`) on port 9000 go to
+XConf, so `http://xconfwebconfig:9000/...` reaches it. Its external
+integrations (SAT tokens, device, account, tagging and group services) point
+at a closed local port. XConf takes a minute or so to start after the
+container (its health probe, `xconf`, turns healthy then).
+
+Both services are also served over HTTPS with client certificates on port
+9443, for gateways whose clients only fetch over HTTPS with their device
+certificate (an XB10's XConf clients). The certificates are a development
+PKI made by `scripts/make-dev-pki`: a throwaway CA (its key is discarded), a
+server certificate for `webconfig`/`xconfwebconfig` in
+`services/webconfig/container/pki/`, and a gateway client certificate
+(PKCS#12, password `vcpe-development-only`) in
+`services/xb10/container/pki/`, which the meta-rdk-container XB10 simulator
+installs as its device certificate. Rerunning the script replaces all of
+them; both images must then be rebuilt. None of it is a real certificate.
+
+It is only for isolated local development and testing; it MUST NOT be used
+as a production deployment pattern.
 
 ## Network Fields
 

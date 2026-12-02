@@ -10,7 +10,8 @@ cleanup() {
 trap cleanup EXIT
 
 podman run --detach --name "$name" "$image" >/dev/null
-for _ in $(seq 1 30); do
+# Healthy needs XConf too, which starts after Cassandra (about 40 s).
+for _ in $(seq 1 240); do
     if podman exec "$name" /usr/local/bin/vcpe-healthd --check >/dev/null 2>&1; then
         break
     fi
@@ -91,3 +92,28 @@ webui_failed="{\"device_id\":\"mac:02446bc1b416\",\"namespace\":\"webui\",\"appl
 [ "$(post_event "$webui_failed" "$(sign "$webui_failed")" mac:02446bc1b416)" = 200 ]
 [ "$(subdoc_header webui X-Subdocument-State)" = 4 ]
 [ "$(subdoc_header webui X-Subdocument-Error-Code)" = 190 ]
+
+# XConf, through the webconfig server on port 9000: with no data loaded, RFC
+# feature control answers with an empty feature list and DCM settings are not
+# found (XConf's own 404, not the front's 503).
+q='estbMacAddress=02:44:6B:C1:B4:16&model=SG417DBCT&firmwareVersion=RDKB_DEV&env=DEV&partnerId=comcast'
+rfc=$(podman exec "$name" curl --fail --silent --show-error "http://127.0.0.1:9000/featureControl/getSettings?$q")
+[ "$rfc" = '{"featureControl":{"features":[]}}' ]
+dcm=$(podman exec "$name" curl --silent --write-out ' %{http_code}' "http://127.0.0.1:9000/loguploader/getSettings?$q")
+[[ "$dcm" == *'settings not found'*' 404' ]]
+
+# HTTPS with client certificates on :9443 (vCPE's dev PKI): without a client
+# certificate the handshake fails; with the dev gateway certificate XConf
+# answers as on port 9000, and the request is logged with that certificate.
+pki="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../xb10/container/pki" && pwd)"
+podman cp "$pki/devicecert_1.pk12" "$name:/tmp/devicecert_1.pk12"
+url="https://localhost:9443/featureControl/getSettings?$q"
+if podman exec "$name" curl --silent --output /dev/null --cacert /etc/webconfig/tls/ca.crt "$url"; then
+    echo "HTTPS accepted a client without a certificate" >&2
+    exit 1
+fi
+tls_rfc=$(podman exec "$name" curl --fail --silent --show-error --cacert /etc/webconfig/tls/ca.crt \
+    --cert-type P12 --cert "/tmp/devicecert_1.pk12:$(cat "$pki/devicecert_1.pass")" "$url")
+[ "$tls_rfc" = '{"featureControl":{"features":[]}}' ]
+logs=$(podman logs "$name" 2>&1)
+grep --quiet '"client_cert":"vCPE development gateway"' <<<"$logs"

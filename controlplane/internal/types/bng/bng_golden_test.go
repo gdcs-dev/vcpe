@@ -289,7 +289,10 @@ func TestBNGDnsmasqResolvesWebConfigByInstanceAlias(t *testing.T) {
 	if !ok {
 		t.Fatal("expected etc/dnsmasq.conf")
 	}
-	for _, want := range []string{"cname=webconfig,webconfig-1", "cname=webconfig.dns.podman,webconfig-1"} {
+	for _, want := range []string{
+		"cname=webconfig,webconfig-1", "cname=webconfig.dns.podman,webconfig-1",
+		"cname=xconfwebconfig,webconfig-1", "cname=xconfwebconfig.dns.podman,webconfig-1",
+	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("dnsmasq.conf missing %q:\n%s", want, conf)
 		}
@@ -325,7 +328,7 @@ func TestBNGDnsmasqOmitsWebConfigAliasesWithoutSharedManagementNetwork(t *testin
 		t.Fatalf("render bng: %v", err)
 	}
 	conf, _ := artifact(result, "etc/dnsmasq.conf")
-	if strings.Contains(conf, "cname=webconfig") {
+	if strings.Contains(conf, "cname=webconfig") || strings.Contains(conf, "cname=xconfwebconfig") {
 		t.Fatalf("dnsmasq.conf unexpectedly publishes WebConfig across management networks:\n%s", conf)
 	}
 }
