@@ -3,7 +3,7 @@
 # schema (upstream db/db_init.cql and db/db_create_tables.cql), then
 # xconfwebconfig on 127.0.0.1:9001, which the webconfig server on port 9000
 # fronts. Like WebConfig's SQLite store, Cassandra starts empty on every
-# container start.
+# container start, then gets vCPE's default data (vcpe-xconf-seed).
 #
 # Settings (environment): XCONF_CASSANDRA_HEAP (default 512M), XCONF_START_TIMEOUT
 # (seconds to wait for Cassandra, default 240).
@@ -41,4 +41,9 @@ log "XConf schema loaded"
 # authenticator (AllowAllAuthenticator) does not check them.
 export DATABASE_USER=${DATABASE_USER:-cassandra}
 export DATABASE_PASSWORD=${DATABASE_PASSWORD:-cassandra}
+
+# vCPE's default XConf data (/etc/xconf/defaults/*.json, for example the XB10
+# RFC features from scripts/xconf-rfc-from-capture), stored before XConf
+# starts so it loads them.
+/usr/local/bin/vcpe-xconf-seed -f /etc/xconf/xconfwebconfig.conf -d /etc/xconf/defaults
 exec /usr/local/bin/xconfwebconfig -f /etc/xconf/xconfwebconfig.conf

@@ -168,13 +168,50 @@ sanitized subdocs for a running gateway.
 The same container also runs the XConf data service
 (`rdkcentral/xconfwebconfig`: firmware, RFC feature control, DCM/log upload
 and Telemetry 2.0 settings) on its own single-node Cassandra, which, like
-the SQLite store, starts empty. The service answers to `xconfwebconfig` as
+the SQLite store, starts fresh on every container start with vCPE's default
+data (`services/webconfig/container/xconf/defaults/*.json`, stored by
+`vcpe-xconf-seed` before XConf starts). The defaults give model `SG417DBCT`
+(XB10) the RFC features and TR-181 values of a real XB10, made by
+`scripts/xconf-rfc-from-capture` from a gateway's RFC store
+(`/opt/secure/RFC`): the account ID becomes `1234567890123456789`, the XConf
+and Telemetry 2.0 URLs point at `https://xconfwebconfig:9443`, every other
+value holding a URL or host name is dropped, and the behavior switches kept
+are listed in the file's `_notes` for review. So that the simulator never
+reboots itself, `AutoReboot` is turned off and the TR-181 values travel in a
+feature that is not `effectiveImmediate` (rfcMgr schedules a
+maintenance-window reboot when it changes a value carried by an
+`effectiveImmediate` feature, and sets the others at once). Other models get
+no RFC data.
+
+The defaults also give `SG417DBCT` DCM settings and a Telemetry 2.0 profile,
+written for vCPE (`dcm-t2-xb10.json`): settings re-checked daily, a log
+upload repository and a profile of 12 TR-181 values (uptime, CPU, memory,
+LAN hosts, Wi-Fi channels and clients) reported every 15 minutes. Both point
+at receivers in this container (`services/webconfig/server/uploads.go`), so
+nothing goes to an operator service:
+
+* Telemetry 2.0 reports are posted, with the device certificate, to
+  `https://xconfwebconfig:9443/vcpe/telemetry`; `GET /vcpe/telemetry`
+  (`?limit=N`) lists the latest, newest first.
+* Log uploads use the two steps an XB10's uploader uses with S3: it asks
+  `https://xconfwebconfig:9443/vcpe/logs/s3` for an upload URL, then PUTs the
+  archive there without a client certificate, so those one-time URLs are on
+  a separate HTTPS port, 9444. `GET /vcpe/logs` lists the archives and
+  `GET /vcpe/logs/<file>` returns one.
+
+The container keeps the latest 200 reports and 20 archives
+(`VCPE_TELEMETRY_KEEP`, `VCPE_LOGS_KEEP`), which, like the stores, start
+empty with it. There are no firmware defaults: the XB10 simulator has no
+firmware download client. The service answers to `xconfwebconfig` as
 well as `webconfig`; requests for XConf's paths (`/xconf/`,
 `/estbfirmware/`, `/featureControl/`, `/loguploader/`) on port 9000 go to
 XConf, so `http://xconfwebconfig:9000/...` reaches it. Its external
 integrations (SAT tokens, device, account, tagging and group services) point
 at a closed local port. XConf takes a minute or so to start after the
-container (its health probe, `xconf`, turns healthy then).
+container (its health probe, `xconf`, turns healthy then); until it first
+answers, XConf requests wait for it, up to 20 s (`WEBCONFIG_XCONF_WAIT`,
+below the gateways' 30 s timeouts), rather than fail, so a gateway started
+with the container gets its settings at first boot.
 
 Both services are also served over HTTPS with client certificates on port
 9443, for gateways whose clients only fetch over HTTPS with their device

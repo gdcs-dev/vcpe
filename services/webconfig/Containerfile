@@ -39,6 +39,10 @@ RUN git init /xconf \
    && git checkout --detach FETCH_HEAD
 WORKDIR /xconf
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/xconfwebconfig main.go
+# vcpe-xconf-seed stores vCPE's default XConf data (container/xconf/defaults)
+# with XConf's own DAOs before it starts (start-xconf.sh).
+COPY xconf-seed/main.go /xconf/cmd/vcpe-xconf-seed/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/vcpe-xconf-seed ./cmd/vcpe-xconf-seed
 COPY container/xconf/make-config.sh /usr/local/bin/xconf-make-config
 RUN mkdir -p /out/xconf \
    && bash /usr/local/bin/xconf-make-config config/sample_xconfwebconfig.conf /out/xconf/xconfwebconfig.conf \
@@ -96,6 +100,8 @@ RUN mkdir -p /usr/share/man/man1 && \
    rm -rf /var/lib/apt/lists/*
 COPY --from=cassandra /opt/cassandra /opt/cassandra
 COPY --from=builder /out/xconfwebconfig /usr/local/bin/xconfwebconfig
+COPY --from=builder /out/vcpe-xconf-seed /usr/local/bin/vcpe-xconf-seed
+COPY container/xconf/defaults/ /etc/xconf/defaults/
 COPY --from=builder /out/xconf/ /etc/xconf/
 COPY container/xconf/start-xconf.sh /usr/local/bin/start-xconf
 COPY container/xconf/health-probe.sh /usr/local/bin/xconf-health-probe
@@ -114,6 +120,7 @@ RUN chmod 0755 \
    /usr/local/bin/webconfig-entrypoint \
    /usr/local/bin/webconfig-health-probe \
    /usr/local/bin/xconfwebconfig \
+   /usr/local/bin/vcpe-xconf-seed \
    /usr/local/bin/start-xconf \
    /usr/local/bin/xconf-health-probe \
    /usr/local/bin/vcpe-healthd

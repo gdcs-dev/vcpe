@@ -93,10 +93,11 @@ webui_failed="{\"device_id\":\"mac:02446bc1b416\",\"namespace\":\"webui\",\"appl
 [ "$(subdoc_header webui X-Subdocument-State)" = 4 ]
 [ "$(subdoc_header webui X-Subdocument-Error-Code)" = 190 ]
 
-# XConf, through the webconfig server on port 9000: with no data loaded, RFC
+# XConf, through the webconfig server on port 9000: for a model with no data, RFC
 # feature control answers with an empty feature list and DCM settings are not
 # found (XConf's own 404, not the front's 503).
-q='estbMacAddress=02:44:6B:C1:B4:16&model=SG417DBCT&firmwareVersion=RDKB_DEV&env=DEV&partnerId=comcast'
+# A model without default data gets an empty feature list.
+q='estbMacAddress=02:44:6B:C1:B4:16&model=VCPE-TEST&firmwareVersion=RDKB_DEV&env=DEV&partnerId=comcast'
 rfc=$(podman exec "$name" curl --fail --silent --show-error "http://127.0.0.1:9000/featureControl/getSettings?$q")
 [ "$rfc" = '{"featureControl":{"features":[]}}' ]
 dcm=$(podman exec "$name" curl --silent --write-out ' %{http_code}' "http://127.0.0.1:9000/loguploader/getSettings?$q")
@@ -117,3 +118,76 @@ tls_rfc=$(podman exec "$name" curl --fail --silent --show-error --cacert /etc/we
 [ "$tls_rfc" = '{"featureControl":{"features":[]}}' ]
 logs=$(podman logs "$name" 2>&1)
 grep --quiet '"client_cert":"vCPE development gateway"' <<<"$logs"
+
+# Default data (container/xconf/defaults, vcpe-xconf-seed): the XB10 model gets
+# every captured RFC feature plus the TR-181 feature, with the development
+# account ID and no URL other than vCPE's XConf.
+fixture_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/xconf/defaults"
+xb10_rfc=$(podman exec "$name" curl --fail --silent --show-error \
+    "http://127.0.0.1:9000/featureControl/getSettings?estbMacAddress=02:44:6B:C1:B4:16&model=SG417DBCT&firmwareVersion=RDKB_DEV&env=DEV&partnerId=comcast")
+want=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["XconfFeature"]))' "$fixture_dir/rfc-xb10.json")
+got=$(python3 -c 'import json,sys; print(len(json.loads(sys.stdin.read())["featureControl"]["features"]))' <<<"$xb10_rfc")
+[ "$got" = "$want" ] || { echo "XB10 RFC features: got $got, want $want" >&2; exit 1; }
+grep --quiet '"tr181.Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.AccountInfo.AccountID":"1234567890123456789"' <<<"$xb10_rfc"
+if grep -oE 'https?://[^"]+' <<<"$xb10_rfc" | grep -v '^https://xconfwebconfig:9443'; then
+    echo "XB10 RFC answer holds URLs other than vCPE's XConf" >&2
+    exit 1
+fi
+# A simulator must not reboot itself: rfcMgr schedules a maintenance-window
+# reboot for TR-181 values in an effectiveImmediate feature, so no feature
+# carrying values is one, and AutoReboot is off.
+python3 -c '
+import json, sys
+bad = [f["name"] for f in json.loads(sys.stdin.read())["featureControl"]["features"]
+       if f["effectiveImmediate"] and f["configData"]]
+sys.exit("effectiveImmediate features with TR-181 values (reboot): %s" % bad if bad else 0)
+' <<<"$xb10_rfc"
+grep --quiet '"tr181.Device.DeviceInfo.X_RDKCENTRAL-COM_RFC.Feature.AutoReboot.Enable":"false"' <<<"$xb10_rfc"
+
+# DCM and Telemetry 2.0 defaults (dcm-t2-xb10.json): the XB10 model gets DCM
+# settings and, from getT2Settings, the Telemetry 2.0 profile; log uploads
+# and reports go to this container's receivers (server/uploads.go), and no
+# other URL appears.
+xb10_q='estbMacAddress=02:44:6B:C1:B4:16&model=SG417DBCT&firmwareVersion=RDKB_DEV&env=DEV&partnerId=comcast&version=2'
+t2=$(podman exec "$name" curl --fail --silent --show-error "http://127.0.0.1:9000/loguploader/getT2Settings?$xb10_q")
+python3 -c '
+import json, sys
+s = json.loads(sys.stdin.read())
+assert s["urn:settings:CheckOnReboot"] is True, s
+assert s["urn:settings:LogUploadSettings:UploadRepository:URL"] == "https://xconfwebconfig:9443/vcpe/logs/s3", s
+p = s["urn:settings:TelemetryProfile"]
+assert p["telemetryProfile:name"] == "vCPE SG417DBCT", p
+assert p["uploadRepository:URL"] == "https://xconfwebconfig:9443/vcpe/telemetry", p
+assert p["schedule"] == "*/15 * * * *", p
+assert len(p["telemetryProfile"]) >= 10, p
+' <<<"$t2"
+podman exec "$name" curl --fail --silent --show-error --output /dev/null "http://127.0.0.1:9000/loguploader/getSettings?$xb10_q"
+if grep -oE 'https?://[^"]+' <<<"$t2" | grep -v '^https://xconfwebconfig:9443/vcpe/'; then
+    echo "XB10 DCM answer holds URLs other than vCPE's receivers" >&2
+    exit 1
+fi
+
+# The receivers, as an XB10 uses them: a report posted with the device
+# certificate is kept and listed; a log upload asks for a one-time URL with
+# the device certificate, then PUTs the archive to :9444 without one, and the
+# URL does not work twice.
+mtls=(--fail --silent --show-error --cacert /etc/webconfig/tls/ca.crt
+    --cert-type P12 --cert "/tmp/devicecert_1.pk12:$(cat "$pki/devicecert_1.pass")")
+podman exec "$name" curl "${mtls[@]}" --header 'Content-Type: application/json' \
+    --data '{"Report":[{"UPTIME":"42"}]}' https://localhost:9443/vcpe/telemetry
+reports=$(podman exec "$name" curl --fail --silent --show-error http://127.0.0.1:9000/vcpe/telemetry)
+grep --quiet '"UPTIME":"42"' <<<"$reports"
+put_url=$(podman exec "$name" curl "${mtls[@]}" --data 'filename=02446BC1B416_Logs_test.tgz' \
+    https://localhost:9443/vcpe/logs/s3)
+[[ "$put_url" == https://localhost:9444/vcpe/logs/upload/*/02446BC1B416_Logs_test.tgz ]]
+podman exec "$name" sh -c 'echo test-archive > /tmp/test.tgz'
+podman exec "$name" curl --fail --silent --show-error --cacert /etc/webconfig/tls/ca.crt \
+    --upload-file /tmp/test.tgz "$put_url"
+if podman exec "$name" curl --fail --silent --cacert /etc/webconfig/tls/ca.crt \
+    --upload-file /tmp/test.tgz "$put_url"; then
+    echo "a log upload URL worked twice" >&2
+    exit 1
+fi
+archives=$(podman exec "$name" curl --fail --silent --show-error http://127.0.0.1:9000/vcpe/logs)
+archive=$(python3 -c 'import json,sys; a=json.loads(sys.stdin.read()); assert len(a)==1, a; print(a[0]["file"])' <<<"$archives")
+[ "$(podman exec "$name" curl --fail --silent --show-error "http://127.0.0.1:9000/vcpe/logs/$archive")" = test-archive ]

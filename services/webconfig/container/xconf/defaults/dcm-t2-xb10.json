@@ -1,0 +1,189 @@
+{
+  "_notes": {
+    "about": "vCPE's DCM and Telemetry 2.0 defaults for model SG417DBCT (XB10), written for vCPE; not from a gateway.",
+    "DCM": "settings re-checked daily at 01:00 UTC (60-minute window); logs go to vCPE's upload receiver (services/webconfig/server/uploads.go), never an operator service.",
+    "Telemetry 2.0": "an XConf profile reported every 15 minutes to https://xconfwebconfig:9443/vcpe/telemetry; XConf only returns it to a device that also matches the DCM rule.",
+    "firmware": "none: the simulator has no firmware download client."
+  },
+  "UploadRepository": [
+    {
+      "id": "a39c59f2-7b46-51eb-9b3c-7a637ae2affd",
+      "name": "vCPE uploads",
+      "description": "vCPE's development log upload receiver",
+      "url": "https://xconfwebconfig:9443/vcpe/logs/s3",
+      "protocol": "HTTP",
+      "applicationType": "stb"
+    }
+  ],
+  "DcmRule": [
+    {
+      "negated": false,
+      "condition": {
+        "freeArg": {
+          "type": "STRING",
+          "name": "model"
+        },
+        "operation": "IS",
+        "fixedArg": {
+          "bean": {
+            "value": {
+              "java.lang.String": "SG417DBCT"
+            }
+          }
+        }
+      },
+      "id": "6cdf2561-852d-55c4-bfe5-15c814e33285",
+      "name": "vCPE SG417DBCT DCM",
+      "description": "DCM settings for the XB10 simulator",
+      "priority": 1,
+      "percentage": 100,
+      "applicationType": "stb"
+    }
+  ],
+  "DeviceSettings2": [
+    {
+      "id": "6cdf2561-852d-55c4-bfe5-15c814e33285",
+      "name": "vCPE SG417DBCT",
+      "checkOnReboot": true,
+      "settingsAreActive": true,
+      "schedule": {
+        "type": "CronExpression",
+        "expression": "0 1 * * *",
+        "timeZone": "UTC",
+        "timeWindowMinutes": 60
+      },
+      "applicationType": "stb"
+    }
+  ],
+  "LogUploadSettings2": [
+    {
+      "id": "6cdf2561-852d-55c4-bfe5-15c814e33285",
+      "name": "vCPE SG417DBCT logs",
+      "uploadOnReboot": false,
+      "numberOfDays": 0,
+      "areSettingsActive": true,
+      "schedule": {
+        "type": "CronExpression",
+        "expression": "0 2 * * *",
+        "timeZone": "UTC",
+        "timeWindowMinutes": 120
+      },
+      "logFileIds": [],
+      "logFilesGroupId": "",
+      "modeToGetLogFiles": "",
+      "uploadRepositoryId": "a39c59f2-7b46-51eb-9b3c-7a637ae2affd",
+      "activeDateTimeRange": false,
+      "fromDateTime": "",
+      "toDateTime": "",
+      "applicationType": "stb"
+    }
+  ],
+  "PermanentTelemetry": [
+    {
+      "id": "11bfe466-0a40-5ddf-9fb5-b30884b44971",
+      "telemetryProfile:name": "vCPE SG417DBCT",
+      "telemetryProfile": [
+        {
+          "header": "UPTIME",
+          "content": "Device.DeviceInfo.UpTime",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "REBOOT_REASON",
+          "content": "Device.DeviceInfo.X_RDKCENTRAL-COM_LastRebootReason",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "CPU_USAGE",
+          "content": "Device.DeviceInfo.ProcessStatus.CPUUsage",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "MEM_TOTAL",
+          "content": "Device.DeviceInfo.MemoryStatus.Total",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "MEM_FREE",
+          "content": "Device.DeviceInfo.MemoryStatus.Free",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "LAN_HOSTS",
+          "content": "Device.Hosts.HostNumberOfEntries",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CH_2G",
+          "content": "Device.WiFi.Radio.1.Channel",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CH_5G",
+          "content": "Device.WiFi.Radio.2.Channel",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CH_6G",
+          "content": "Device.WiFi.Radio.3.Channel",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CLIENTS_2G",
+          "content": "Device.WiFi.AccessPoint.1.AssociatedDeviceNumberOfEntries",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CLIENTS_5G",
+          "content": "Device.WiFi.AccessPoint.2.AssociatedDeviceNumberOfEntries",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        },
+        {
+          "header": "WIFI_CLIENTS_6G",
+          "content": "Device.WiFi.AccessPoint.17.AssociatedDeviceNumberOfEntries",
+          "type": "<message_bus>",
+          "pollingFrequency": "0"
+        }
+      ],
+      "schedule": "*/15 * * * *",
+      "expires": 0,
+      "uploadRepository:URL": "https://xconfwebconfig:9443/vcpe/telemetry",
+      "uploadRepository:uploadProtocol": "HTTP",
+      "applicationType": "stb"
+    }
+  ],
+  "TelemetryRules": [
+    {
+      "negated": false,
+      "condition": {
+        "freeArg": {
+          "type": "STRING",
+          "name": "model"
+        },
+        "operation": "IS",
+        "fixedArg": {
+          "bean": {
+            "value": {
+              "java.lang.String": "SG417DBCT"
+            }
+          }
+        }
+      },
+      "id": "d0e4e730-dad5-51a8-a9d4-4ca9945f7ce1",
+      "name": "vCPE SG417DBCT Telemetry 2.0",
+      "boundTelemetryId": "11bfe466-0a40-5ddf-9fb5-b30884b44971",
+      "applicationType": "stb"
+    }
+  ]
+}

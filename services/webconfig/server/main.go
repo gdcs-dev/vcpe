@@ -14,8 +14,9 @@
 //     (webpa_events.go).
 //
 // The container also runs the XConf data service, reached through this
-// server's port (xconf.go), and serves both over HTTPS with client
-// certificates on :9443 (tls.go).
+// server's port (xconf.go), serves both over HTTPS with client certificates
+// on :9443 (tls.go), and receives the Telemetry 2.0 reports and log uploads
+// XConf's defaults send gateways to (uploads.go).
 package main
 
 import (
@@ -78,6 +79,9 @@ func main() {
 		seen:    map[string]bool{},
 	})
 	handleXconf(mux)
+	up, err := newUploadsFromEnv()
+	failIf(err)
+	up.handle(mux)
 	server.Handler = mux
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -87,7 +91,7 @@ func main() {
 		<-ctx.Done()
 		_ = server.Shutdown(context.Background())
 	}()
-	if err := startTLS(ctx, mux); err != nil {
+	if err := startTLS(ctx, mux, up); err != nil {
 		log.Errorf("HTTPS not started: %v", err)
 	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

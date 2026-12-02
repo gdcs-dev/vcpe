@@ -29,7 +29,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func startTLS(ctx context.Context, handler http.Handler) error {
+func startTLS(ctx context.Context, handler http.Handler, up *uploads) error {
 	addr := strings.TrimSpace(os.Getenv("WEBCONFIG_TLS_ADDR"))
 	if addr == "" {
 		addr = ":9443"
@@ -53,6 +53,7 @@ func startTLS(ctx context.Context, handler http.Handler) error {
 	if err != nil {
 		return fmt.Errorf("TLS server certificate: %w", err)
 	}
+	up.startUploadTLS(ctx, cert)
 
 	srv := &http.Server{
 		Addr:              addr,

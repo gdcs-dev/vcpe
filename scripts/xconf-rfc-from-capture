@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Make XConf RFC defaults from an XB10's RFC store.
+
+    scripts/xconf-rfc-from-capture CAPTURE_DIR [OUTPUT]
+
+CAPTURE_DIR is a copy of a gateway's processed RFC data (/opt/secure/RFC):
+rfcFeature.list (the feature instances XConf returned), .RFC_<feature>.ini
+(each feature's enable and effectiveImmediate flags), and tr181.list /
+tr181store.json (the TR-181 values RFC set). OUTPUT (default
+services/webconfig/container/xconf/defaults/rfc-xb10.json) is vcpe-xconf-seed
+input: an XconfFeature per feature, one more feature carrying the TR-181
+values, and a FeatureControlRule2 giving them to model SG417DBCT.
+
+The store does not keep which feature carried which TR-181 value, so they all
+go into one feature; a gateway applies every TR-181 value it receives either
+way.
+
+A gateway's RFC data identifies its household and points at operator
+services, so before anything is written:
+  * the account ID and its MD5 hash are replaced with development values;
+  * the XConf URL and the Telemetry 2.0 config URL point at vCPE's XConf
+    (https://xconfwebconfig:9443);
+  * every other value holding a URL or host name is dropped;
+  * the output is refused if any URL or host name is left.
+A simulator must not reboot itself (that ends its container). rfcMgr
+schedules a reboot in the maintenance window when a TR-181 value carried by an
+effectiveImmediate feature changes, so the TR-181 feature is not
+effectiveImmediate (rfcMgr still sets its values at once); AutoReboot is off.
+Settings that change how the gateway behaves (rather than set a value) are
+kept and listed in the output's "_notes" for review.
+
+Keep captures out of the repository (vCPE ignores temp/).
+"""
+
+import hashlib
+import json
+import os
+import re
+import sys
+import uuid
+
+MODEL = "SG417DBCT"
+XCONF = "https://xconfwebconfig:9443"
+DEV_ACCOUNT_ID = "1234567890123456789"
+APP = "stb"
+NS = uuid.UUID("6f1d8c2e-6a51-4f39-9b0c-2f0f6c2b7a10")  # vCPE XConf defaults
+
+RFC = "Device.DeviceInfo.X_RDKCENTRAL-COM_RFC."
+REPLACE = {
+    RFC + "Feature.AccountInfo.AccountID": DEV_ACCOUNT_ID,
+    RFC + "Feature.MD5AccountHash": hashlib.md5(DEV_ACCOUNT_ID.encode()).hexdigest(),
+    RFC + "Control.XconfUrl": XCONF,
+    RFC + "Feature.Telemetry.ConfigURL": XCONF + "/loguploader/getT2Settings",
+    RFC + "Feature.AutoReboot.Enable": "false",
+}
+HOST = re.compile(r"://|(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.I)
+BEHAVIOR = re.compile(
+    r"CodebigSupport|TR069support|EnableCWMP|ContainerSupport|AutoReboot|"
+    r"Time\.Enable|OAUTH|MTLS|UseXPKI|CRL|SNMP|SWDLDirect|PeriodicFWCheck|RBUS\.Enable", re.I)
+
+
+def ident(kind, name):
+    return str(uuid.uuid5(NS, f"{kind}:{name}"))
+
+
+def read_features(cap):
+    tokens = [t.strip() for t in open(os.path.join(cap, "rfcFeature.list")).read().strip().split(",")]
+    features = []
+    for token in tokens:
+        if not token:
+            continue
+        instance, _, listed = token.partition("=")
+        name = instance.split(":", 1)[0]
+        flags = {}
+        ini = os.path.join(cap, f".RFC_{name}.ini")
+        if os.path.exists(ini):
+            for line in open(ini):
+                m = re.match(r"\s*(?:export\s+)?(RFC_\S+?)=(\S*)", line)
+                if m:
+                    flags[m.group(1)] = m.group(2).strip('"').lower() == "true"
+        enable = flags.get(f"RFC_ENABLE_{name}", listed.strip().lower() == "true")
+        features.append({
+            "id": ident("feature", instance),
+            "name": name,
+            "featureName": instance,
+            "effectiveImmediate": flags.get(f"RFC_{name}_effectiveImmediate", False),
+            "enable": enable,
+            "whitelisted": False,
+            "configData": {},
+            "applicationType": APP,
+        })
+    return features
+
+
+def read_tr181(cap):
+    values = {}
+    store = os.path.join(cap, "tr181store.json")
+    if os.path.exists(store):
+        for k, v in json.load(open(store)).items():
+            values[k] = str(v.get("Value", "")) if isinstance(v, dict) else str(v)
+    tlist = os.path.join(cap, "tr181.list")
+    if os.path.exists(tlist):
+        for line in open(tlist):
+            m = re.match(r"\s*TR181:\s+(\S+)\s*(.*?)\s*$", line)
+            if m:
+                values[m.group(1)] = m.group(2)
+    return values
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__.split("\n\n")[1])
+    cap = sys.argv[1]
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = sys.argv[2] if len(sys.argv) == 3 else os.path.join(
+        here, "..", "services", "webconfig", "container", "xconf", "defaults", "rfc-xb10.json")
+
+    features = read_features(cap)
+    values = read_tr181(cap)
+    config, replaced, dropped, behavior = {}, [], [], []
+    for param in sorted(values):
+        value = values[param]
+        if param in REPLACE:
+            config["tr181." + param] = REPLACE[param]
+            replaced.append(param)
+        elif HOST.search(value):
+            dropped.append(param)
+        else:
+            config["tr181." + param] = value
+            if BEHAVIOR.search(param) and not param.startswith(RFC + "Feature.AutoReboot."):
+                behavior.append(f"{param} = {value}")
+    leftover = [k for k, v in config.items() if HOST.search(v) and not v.startswith(XCONF)]
+    if leftover:
+        sys.exit("URLs or host names left: " + ", ".join(leftover))
+
+    tr181_feature = {
+        "id": ident("feature", "vCPE_RFC_TR181"),
+        "name": "vCPE_RFC_TR181",
+        "featureName": "vCPE_RFC_TR181",
+        # Not effectiveImmediate: rfcMgr would schedule a reboot for every
+        # value it changes (see the module docstring).
+        "effectiveImmediate": False,
+        "enable": True,
+        "whitelisted": False,
+        "configData": config,
+        "applicationType": APP,
+    }
+    features.append(tr181_feature)
+    rule = {
+        "id": ident("rule", MODEL),
+        "name": f"vCPE {MODEL} RFC (from a gateway capture)",
+        "rule": {"negated": False, "condition": {
+            "freeArg": {"type": "STRING", "name": "model"},
+            "operation": "IS",
+            "fixedArg": {"bean": {"value": {"java.lang.String": MODEL}}},
+        }},
+        "priority": 1,
+        "featureIds": [f["id"] for f in features],
+        "applicationType": APP,
+    }
+    doc = {
+        "_notes": {
+            "source": "an XB10's RFC store, sanitized by scripts/xconf-rfc-from-capture",
+            "replaced": replaced,
+            "dropped (URL or host name)": dropped,
+            "behavior switches kept (review)": behavior,
+        },
+        "XconfFeature": features,
+        "FeatureControlRule2": [rule],
+    }
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w") as f:
+        json.dump(doc, f, indent=2)
+        f.write("\n")
+    print(f"wrote {out}: {len(features) - 1} features + {len(config)} TR-181 values; "
+          f"replaced {len(replaced)}, dropped {len(dropped)}, behavior switches {len(behavior)}")
+
+
+if __name__ == "__main__":
+    main()
