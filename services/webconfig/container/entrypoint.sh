@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-rm -f /app/data/webconfig.sqlite
+rm -f /app/data/webconfig.sqlite /app/data/webconfig.sqlite-wal /app/data/webconfig.sqlite-shm
 mkdir -p /app/data
 
 exec /usr/local/bin/vcpe-healthd \

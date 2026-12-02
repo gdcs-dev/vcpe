@@ -1,11 +1,17 @@
 // Command webconfig is the vCPE development WebConfig server: the pinned
 // upstream rdkcentral/webconfig server (router, handlers, SQLite store) with
-// one addition. The first time a device asks for its configuration
-// (GET /api/v1/device/{mac}/config) and the store has no subdocs for it, the
-// development fixture (fixture.json: privatessid, homessid, lan, wan and other
-// subdocs a real gateway receives) is stored for that device, so any gateway
-// gets the fixture without being configured here. Subdocs stored for a device
-// before its first request are left alone.
+// two additions:
+//
+//   - The first time a device asks for its configuration
+//     (GET /api/v1/device/{mac}/config) and the store has no subdocs for it,
+//     the development fixture (fixture.json: privatessid, homessid, lan, wan
+//     and other subdocs a real gateway receives) is stored for that device, so
+//     any gateway gets the fixture without being configured here. Subdocs
+//     stored for a device before its first request are left alone.
+//   - The devices' subdoc status reports, which reach vCPE's webpa as WebPA
+//     events, come back through a caduceus webhook (POST /vcpe/webpa-events)
+//     and update each subdoc's state, as upstream does from Kafka
+//     (webpa_events.go).
 package main
 
 import (
@@ -58,15 +64,20 @@ func main() {
 		log.SetLevel(level)
 	}
 
-	server.Handler = &fixtureSeeder{
+	events := webpaEventsConfigFromEnv()
+	mux := http.NewServeMux()
+	mux.Handle(webpaEventsPath, &webpaEvents{client: server.DatabaseClient, secret: []byte(events.webhookSecret)})
+	mux.Handle("/", &fixtureSeeder{
 		client:  server.DatabaseClient,
 		fixture: fixture,
 		next:    server.GetRouter(false),
 		seen:    map[string]bool{},
-	}
+	})
+	server.Handler = mux
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go registerWebpaWebhook(ctx, events)
 	go func() {
 		<-ctx.Done()
 		_ = server.Shutdown(context.Background())

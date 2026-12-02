@@ -151,7 +151,10 @@ not by editing the planner or renderer.
 `webconfig` supplies Gateway's bundled `webcfg` client with MessagePack
 subdocuments from `http://webconfig:9000/api/v1/device/{mac}/config`. It uses
 ephemeral in-container SQLite state and has authentication and external
-connectors disabled. Any device gets the development fixture,
+connectors disabled. In place of upstream's Kafka consumer, it registers a
+caduceus webhook with the deployment's argus (`/vcpe/webpa-events`) and
+records the subdoc status reports devices send as WebPA events: deployed,
+or failed with the device's error code. Any device gets the development fixture,
 `services/webconfig/server/fixture.json`: it is stored for a device on its
 first request, unless subdocs were already stored for it. The fixture is the
 set of subdocs a real XB10 received (`privatessid`, `homessid`, `lan`, `wan`,

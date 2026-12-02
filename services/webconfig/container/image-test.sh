@@ -58,3 +58,36 @@ for mac in 02:00:00:00:00:01 02446bc1b416; do
         exit 1
     fi
 done
+
+# Status reports from devices (WebPA events delivered by caduceus) update the
+# stored subdoc state. 02446bc1b416 fetched its config above, so its subdocs
+# are in deployment (3); a signed success report makes one deployed (1), a
+# failed one records failure (4).
+secret=vcpe-dev-webconfig-webhook
+device=02446BC1B416
+subdoc_header() { # subdoc header-name
+    podman exec "$name" curl --fail --silent --show-error --dump-header - --output /dev/null \
+        "http://127.0.0.1:9000/api/v1/device/$device/document/$1" | tr -d '\r' | sed -n "s/^$2: //p"
+}
+post_event() { # body signature device-name -> HTTP status
+    printf '%s' "$1" | podman exec -i "$name" curl --silent --output /dev/null --write-out '%{http_code}' \
+        -X POST -H 'Content-Type: application/json' -H "X-Webpa-Signature: $2" \
+        -H "X-Webpa-Device-Name: $3" -H 'X-Webpa-Event: subdoc-report/x/status' \
+        --data-binary @- http://127.0.0.1:9000/vcpe/webpa-events
+}
+sign() { printf 'sha1=%s' "$(printf '%s' "$1" | openssl dgst -sha1 -hmac "$secret" | sed 's/^.* //')"; }
+
+[ "$(subdoc_header lan X-Subdocument-State)" = 3 ]
+lan_version=$(subdoc_header lan X-Subdocument-Version)
+lan_success="{\"device_id\":\"mac:02446bc1b416\",\"namespace\":\"lan\",\"application_status\":\"success\",\"version\":\"$lan_version\"}"
+[ "$(post_event "$lan_success" sha1=0000 mac:02446bc1b416)" = 401 ]
+[ "$(post_event "$lan_success" "$(sign "$lan_success")" mac:020000000002)" = 403 ]
+[ "$(subdoc_header lan X-Subdocument-State)" = 3 ]
+[ "$(post_event "$lan_success" "$(sign "$lan_success")" mac:02446bc1b416)" = 200 ]
+[ "$(subdoc_header lan X-Subdocument-State)" = 1 ]
+
+webui_version=$(subdoc_header webui X-Subdocument-Version)
+webui_failed="{\"device_id\":\"mac:02446bc1b416\",\"namespace\":\"webui\",\"application_status\":\"failed\",\"error_code\":190,\"error_details\":\"doc_unsupported\",\"version\":\"$webui_version\"}"
+[ "$(post_event "$webui_failed" "$(sign "$webui_failed")" mac:02446bc1b416)" = 200 ]
+[ "$(subdoc_header webui X-Subdocument-State)" = 4 ]
+[ "$(subdoc_header webui X-Subdocument-Error-Code)" = 190 ]
