@@ -2,9 +2,10 @@
 // upstream rdkcentral/webconfig server (router, handlers, SQLite store) with
 // one addition. The first time a device asks for its configuration
 // (GET /api/v1/device/{mac}/config) and the store has no subdocs for it, the
-// development fixture (privatessid) is stored for that device, so
-// any gateway gets the fixture without being configured here. Subdocs stored
-// for a device before its first request are left alone.
+// development fixture (fixture.json: privatessid, homessid, lan, wan and other
+// subdocs a real gateway receives) is stored for that device, so any gateway
+// gets the fixture without being configured here. Subdocs stored for a device
+// before its first request are left alone.
 package main
 
 import (
@@ -26,7 +27,6 @@ import (
 	wchttp "github.com/rdkcentral/webconfig/http"
 	"github.com/rdkcentral/webconfig/util"
 	log "github.com/sirupsen/logrus"
-	"github.com/vmihailenco/msgpack"
 )
 
 func main() {
@@ -43,6 +43,9 @@ func main() {
 	failIf(schemaClient.SetUp())
 	failIf(schemaClient.SyncSchema())
 
+	fixture, err := loadFixture()
+	failIf(err)
+
 	server := wchttp.NewWebconfigServer(serverConfig, false)
 	defer server.Stop()
 
@@ -56,9 +59,10 @@ func main() {
 	}
 
 	server.Handler = &fixtureSeeder{
-		client: server.DatabaseClient,
-		next:   server.GetRouter(false),
-		seen:   map[string]bool{},
+		client:  server.DatabaseClient,
+		fixture: fixture,
+		next:    server.GetRouter(false),
+		seen:    map[string]bool{},
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -77,10 +81,11 @@ var deviceConfigPath = regexp.MustCompile(`^/api/v1/device/([^/]+)/config$`)
 // fixtureSeeder stores the development fixture for a device before the
 // upstream router handles its first configuration request.
 type fixtureSeeder struct {
-	client db.DatabaseClient
-	next   http.Handler
-	mu     sync.Mutex
-	seen   map[string]bool
+	client  db.DatabaseClient
+	fixture []fixtureSubdoc
+	next    http.Handler
+	mu      sync.Mutex
+	seen    map[string]bool
 }
 
 func (s *fixtureSeeder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +124,7 @@ func (s *fixtureSeeder) ensureFixture(pathMAC string) error {
 		return err
 	}
 	if document == nil || document.Length() == 0 {
-		if err := seedFixture(s.client, mac); err != nil {
+		if err := seedFixture(s.client, mac, s.fixture); err != nil {
 			return err
 		}
 		log.WithField("device", mac).Info("stored the WebConfig development fixture")
@@ -128,65 +133,21 @@ func (s *fixtureSeeder) ensureFixture(pathMAC string) error {
 	return nil
 }
 
-func seedFixture(client db.DatabaseClient, mac string) error {
-	payload, err := fixturePayload()
-	if err != nil {
-		return err
-	}
-	version := util.GetMurmur3Hash(payload)
-	state := common.PendingDownload
-	updatedTime := 0
-	document := common.NewSubDocument(payload, &version, &state, &updatedTime, nil, nil)
-	if err := client.SetSubDocument(mac, "privatessid", document); err != nil {
-		return err
+func seedFixture(client db.DatabaseClient, mac string, fixture []fixtureSubdoc) error {
+	for _, subdoc := range fixture {
+		version := util.GetMurmur3Hash(subdoc.payload)
+		state := common.PendingDownload
+		updatedTime := 0
+		document := common.NewSubDocument(subdoc.payload, &version, &state, &updatedTime, nil, nil)
+		if err := client.SetSubDocument(mac, subdoc.name, document); err != nil {
+			return err
+		}
 	}
 	fullDocument, err := client.GetDocument(mac)
 	if err != nil {
 		return err
 	}
 	return client.SetRootDocumentVersion(mac, db.HashRootVersion(fullDocument.VersionMap()))
-}
-
-func fixturePayload() ([]byte, error) {
-	privateWiFi, err := msgpack.Marshal(privateWiFiFixture())
-	if err != nil {
-		return nil, err
-	}
-	// Device.WiFi.Private is a blob (dataType 12). The device's webcfg
-	// rejects an entry without a dataType ("Invalid 'blob' object"), and
-	// TR181Str (0) is dropped by the field's omitempty tag.
-	return msgpack.Marshal(common.TR181Output{Parameters: []common.TR181Entry{{
-		Name:     common.TR181NamePrivatessid,
-		Value:    string(privateWiFi),
-		DataType: common.TR181Blob,
-	}}})
-}
-
-// privateWiFiFixture is a complete privatessid document for a tri-band
-// gateway (XB10). OneWifi applies the document to every private VAP and fails
-// all of it if any band lacks its private_ssid_<band> (SSID, Enable,
-// SSIDAdvertisementEnabled) or private_security_<band> (Passphrase of 8-63
-// characters, EncryptionMethod, ModeEnabled). WPA3 modes need AES; 6 GHz
-// allows WPA3-Personal only.
-func privateWiFiFixture() common.EmbeddedPrivateWifi {
-	ssid := func() *common.EmbeddedSsid {
-		return &common.EmbeddedSsid{Ssid: "vcpe-private", Enable: true, Broadcast: true}
-	}
-	security := func(mode string) *common.EmbeddedSecurity {
-		return &common.EmbeddedSecurity{
-			Passphrase: "vcpe-development-only",
-			Encryption: "AES",
-			Mode:       mode,
-		}
-	}
-	return common.EmbeddedPrivateWifi{
-		Ssid2g:     ssid(),
-		Ssid5g:     ssid(),
-		Ssid6g:     ssid(),
-		Security2g: security("WPA3-Personal-Transition"),
-		Security5g: security("WPA3-Personal-Transition"),
-		Security6g: security("WPA3-Personal"),
-	}
 }
 
 func failIf(err error) {

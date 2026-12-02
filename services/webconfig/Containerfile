@@ -21,9 +21,10 @@ RUN git init /src \
    && git checkout --detach FETCH_HEAD
 
 WORKDIR /src
-# server/main.go replaces upstream's main.go: the same upstream server, which
-# also stores the development fixture for each device on its first request.
-COPY server/main.go /src/cmd/vcpe-webconfig/main.go
+# server/ replaces upstream's main.go: the same upstream server, which also
+# stores the development fixture (server/fixture.json) for each device on its
+# first request.
+COPY server/ /src/cmd/vcpe-webconfig/
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/webconfig ./cmd/vcpe-webconfig
 
 ##############################################################################

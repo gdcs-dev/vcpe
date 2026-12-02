@@ -151,9 +151,16 @@ not by editing the planner or renderer.
 `webconfig` supplies Gateway's bundled `webcfg` client with MessagePack
 subdocuments from `http://webconfig:9000/api/v1/device/{mac}/config`. It uses
 ephemeral in-container SQLite state and has authentication and external
-connectors disabled. Any device gets the development fixture, a
-`privatessid` for all three bands: it is stored for a device on its first
-request, unless subdocs were already stored for it. It is only for
+connectors disabled. Any device gets the development fixture,
+`services/webconfig/server/fixture.json`: it is stored for a device on its
+first request, unless subdocs were already stored for it. The fixture is the
+set of subdocs a real XB10 received (`privatessid`, `homessid`, `lan`, `wan`,
+`webui`, `mesh`, `advsecurity`, `aker`, `xmspeedboost`, `wifimotionsettings`,
+`clienttosteeringprofile`), sanitized: SSIDs `vcpe-private`/`vcpe-home`,
+passphrase `vcpe-development-only`, locally administered MACs, and no
+`hotspot` (operator endpoints). `scripts/webconfig-load-capture` makes such a
+fixture from a captured WebConfig response (`--export`), or stores the
+sanitized subdocs for a running gateway. It is only for
 isolated local development and testing; it MUST NOT be used as a production
 deployment pattern.
 
