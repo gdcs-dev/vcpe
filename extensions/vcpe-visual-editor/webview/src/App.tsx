@@ -15,6 +15,7 @@ import { useManifestStore } from './store/manifestStore';
 import { ServiceNode, type ServiceNodeData, type ServiceItem } from './nodes/ServiceNode';
 import { InterfaceEdge } from './edges/InterfaceEdge';
 import { DependsOnEdge } from './edges/DependsOnEdge';
+import { wirelessLinks, wirelessLinkId } from './edges/wirelessLinks';
 
 import { TypePalette } from './panels/TypePalette';
 import { PropertyPanel } from './panels/PropertyPanel';
@@ -196,6 +197,7 @@ export default function App() {
             type: svc.type,
             replicas: svc.replicas,
             items,
+            radios: svc.radios ?? [],
           } satisfies ServiceNodeData,
           draggable: true,
         });
@@ -212,6 +214,19 @@ export default function App() {
             markerEnd: { type: MarkerType.ArrowClosed, color: '#666' },
           });
         }
+      }
+
+      for (const link of wirelessLinks(model)) {
+        edges.push({
+          id: wirelessLinkId(link),
+          source: `service:${link.accessPoint}`, target: `service:${link.station}`,
+          sourceHandle: `vap-${link.apRadio}-${link.slot}`, targetHandle: `station-${link.stationRadio}`,
+          label: `${link.medium} · ${link.network}`, style: {stroke: '#76ae80'},
+          markerEnd: {type: MarkerType.ArrowClosed, color: '#76ae80'},
+          // onReconnect only rewires iface-* handles; dragging a wireless end
+          // would move the line without changing any radio in the manifest.
+          reconnectable: false,
+        });
       }
 
       // ── Network edges: one edge per (service-pair, shared-network-role) ─────

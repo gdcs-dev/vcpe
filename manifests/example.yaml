@@ -1,11 +1,11 @@
 apiVersion: vcpe.dev/v1
 kind: Deployment
 metadata:
-    name: example
-    labels:
-        scenario: example
-    annotations:
-        description: "Full vCPE lab — BNG, WebPA, Gateway, event-sink, and Alpine client over a bridge WAN network."
+  name: example
+  labels:
+    scenario: example
+  annotations:
+    description: "vCPE lab with BNG, WebPA, Gateway, and event-sink over a bridge WAN network."
 spec:
     maxReplicasPerService: 3
     maxActiveDeployments: 10

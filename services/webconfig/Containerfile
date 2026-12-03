@@ -1,0 +1,133 @@
+##############################################################################
+# Stage 1: Build the pinned upstream WebConfig server
+##############################################################################
+FROM golang:1.26 AS builder
+
+ARG WEBCONFIG_REPOSITORY=https://github.com/rdkcentral/webconfig.git
+ARG WEBCONFIG_REVISION=3eca89417506ab6487e10d83548b836117e700a7
+
+# Go's async goroutine preemption (SIGURG) crashes QEMU user-mode emulation
+# ("uncaught target signal 11") when cross-building for a non-native arch.
+ENV GODEBUG=asyncpreemptoff=1
+
+RUN apt-get update && \
+   DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends git && \
+   rm -rf /var/lib/apt/lists/*
+
+RUN git init /src \
+   && cd /src \
+   && git remote add origin "${WEBCONFIG_REPOSITORY}" \
+   && git fetch --depth 1 origin "${WEBCONFIG_REVISION}" \
+   && git checkout --detach FETCH_HEAD
+
+WORKDIR /src
+# server/ replaces upstream's main.go: the same upstream server, which also
+# stores the development fixture (server/fixture.json) for each device on its
+# first request.
+COPY server/ /src/cmd/vcpe-webconfig/
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/webconfig ./cmd/vcpe-webconfig
+
+# The XConf data service (firmware, RFC feature control, DCM/log upload and
+# Telemetry 2.0 settings), served from the same container: the webconfig
+# server forwards XConf's paths to it (server/xconf.go).
+ARG XCONF_REPOSITORY=https://github.com/rdkcentral/xconfwebconfig.git
+ARG XCONF_REVISION=10608632158089f3aeb849bc0735234268cd788d
+RUN git init /xconf \
+   && cd /xconf \
+   && git remote add origin "${XCONF_REPOSITORY}" \
+   && git fetch --depth 1 origin "${XCONF_REVISION}" \
+   && git checkout --detach FETCH_HEAD
+WORKDIR /xconf
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/xconfwebconfig main.go
+# vcpe-xconf-seed stores vCPE's default XConf data (container/xconf/defaults)
+# with XConf's own DAOs before it starts (start-xconf.sh).
+COPY xconf-seed/main.go /xconf/cmd/vcpe-xconf-seed/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/vcpe-xconf-seed ./cmd/vcpe-xconf-seed
+COPY container/xconf/make-config.sh /usr/local/bin/xconf-make-config
+RUN mkdir -p /out/xconf \
+   && bash /usr/local/bin/xconf-make-config config/sample_xconfwebconfig.conf /out/xconf/xconfwebconfig.conf \
+   && cp db/db_init.cql db/db_create_tables.cql /out/xconf/ \
+   # db_init.cql pulls in the tables with a relative SOURCE (both files are fed
+   # to cqlsh together instead), and one table uses the pre-3.0 compression
+   # option name that Cassandra 5 rejects.
+   && sed -i '/^SOURCE /d' /out/xconf/db_init.cql \
+   && sed -i "s/'sstable_compression'/'class'/g" /out/xconf/db_create_tables.cql \
+   && ! grep -n -e '^SOURCE ' -e 'sstable_compression' /out/xconf/*.cql
+
+##############################################################################
+# Stage 2: Cassandra for XConf (pinned release, checked against its SHA-512)
+##############################################################################
+FROM debian:bookworm-slim AS cassandra
+
+ARG CASSANDRA_VERSION=5.0.9
+ARG CASSANDRA_SHA512=beaf3df6342ef1a0ccc83fa80214f250b32c35cfbb1af591b00e3fd539eef0915bc3b89f0e7ae73f6d50cbb03f6075c4e4cf32d3c46ff9c33f745542fcc925df
+
+RUN apt-get update && \
+   DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends ca-certificates curl && \
+   rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/cassandra.tar.gz \
+      "https://archive.apache.org/dist/cassandra/${CASSANDRA_VERSION}/apache-cassandra-${CASSANDRA_VERSION}-bin.tar.gz" \
+   && echo "${CASSANDRA_SHA512}  /tmp/cassandra.tar.gz" | sha512sum -c - \
+   && mkdir -p /opt/cassandra \
+   && tar -xzf /tmp/cassandra.tar.gz -C /opt/cassandra --strip-components=1 \
+   && rm -rf /tmp/cassandra.tar.gz /opt/cassandra/doc /opt/cassandra/javadoc
+
+##############################################################################
+# Stage 3: Runtime image
+##############################################################################
+FROM debian:bookworm-slim
+
+ARG WEBCONFIG_REPOSITORY
+ARG WEBCONFIG_REVISION
+ARG TARGETOS
+ARG TARGETARCH
+
+RUN apt-get update && \
+   DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends \
+   bash \
+   ca-certificates \
+   curl && \
+   rm -rf /var/lib/apt/lists/*
+
+# Cassandra's runtime: Java 17 (Cassandra 5.0) and Python 3 for cqlsh. The
+# JRE's postinst needs the man directory the slim image leaves out.
+RUN mkdir -p /usr/share/man/man1 && \
+   apt-get update && \
+   DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends \
+   openjdk-17-jre-headless \
+   procps \
+   python3 && \
+   rm -rf /var/lib/apt/lists/*
+COPY --from=cassandra /opt/cassandra /opt/cassandra
+COPY --from=builder /out/xconfwebconfig /usr/local/bin/xconfwebconfig
+COPY --from=builder /out/vcpe-xconf-seed /usr/local/bin/vcpe-xconf-seed
+COPY container/xconf/defaults/ /etc/xconf/defaults/
+COPY --from=builder /out/xconf/ /etc/xconf/
+COPY container/xconf/start-xconf.sh /usr/local/bin/start-xconf
+COPY container/xconf/health-probe.sh /usr/local/bin/xconf-health-probe
+
+COPY --from=builder /out/webconfig /usr/local/bin/webconfig
+COPY container/webconfig.conf /etc/webconfig/webconfig.conf
+# vCPE's development PKI (scripts/make-dev-pki) for HTTPS with client
+# certificates on :9443 (server/tls.go).
+COPY container/pki/ /etc/webconfig/tls/
+COPY container/entrypoint.sh /usr/local/bin/webconfig-entrypoint
+COPY container/health-probe.sh /usr/local/bin/webconfig-health-probe
+COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/vcpe-healthd
+
+RUN chmod 0755 \
+   /usr/local/bin/webconfig \
+   /usr/local/bin/webconfig-entrypoint \
+   /usr/local/bin/webconfig-health-probe \
+   /usr/local/bin/xconfwebconfig \
+   /usr/local/bin/vcpe-xconf-seed \
+   /usr/local/bin/start-xconf \
+   /usr/local/bin/xconf-health-probe \
+   /usr/local/bin/vcpe-healthd
+
+LABEL org.opencontainers.image.source="${WEBCONFIG_REPOSITORY}" \
+      org.opencontainers.image.revision="${WEBCONFIG_REVISION}" \
+      org.opencontainers.image.description="Development-only RDK WebConfig and XConf servers for vCPE"
+
+ENTRYPOINT ["/usr/local/bin/webconfig-entrypoint"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 CMD ["/usr/local/bin/vcpe-healthd", "--check"]

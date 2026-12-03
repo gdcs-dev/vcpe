@@ -9,6 +9,7 @@ import (
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/gateway"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/genericcontainer"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/oktopus"
+	"github.com/gdcs-dev/vcpe/controlplane/internal/types/webconfig"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/webpa"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/xb10"
 )
@@ -23,12 +24,13 @@ func Register() {
 	}
 	bng.Register()
 	eventsink.Register()
-	diagnostic.Register(diagnostic.NewWebhookProvider())
+	diagnostic.Register(diagnostic.NewWebhookProvider("event-sink", true))
 	gateway.Register()
 	diagnostic.Register(diagnostic.NewCPEWebPAProvider("gateway"))
 	diagnostic.Register(diagnostic.NewCPEWebPACallbackProvider("gateway"))
 	diagnostic.Register(diagnostic.NewParodusClientsProvider("gateway"))
 	oktopus.Register()
+	webconfig.Register()
 	webpa.Register()
 	diagnostic.Register(diagnostic.NewArgusWebhooksProvider())
 	diagnostic.Register(diagnostic.NewTalariaDevicesProvider())

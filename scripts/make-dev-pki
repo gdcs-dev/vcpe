@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Generate vCPE's development PKI for XConf over mTLS.
+#
+# Gateways reach XConf (and WebConfig) on https://xconfwebconfig:9443 and
+# present a device certificate, as a real XB10 does with its xPKI
+# certificate. This issues a throwaway CA and two certificates from it:
+#
+#   services/webconfig/container/pki/
+#     ca.crt              trusted for client certificates
+#     server.crt/.key     webconfig/xconfwebconfig (and .dns.podman), localhost
+#   services/xb10/container/pki/
+#     ca.crt              added to the gateway's trust store
+#     devicecert_1.pk12   the gateway's mTLS client certificate (PKCS#12)
+#     devicecert_1.pass   its password, served to the gateway's rdkconfig as
+#                         credential cfgDynamicxpki
+#
+# Everything here is for isolated development only: the CA key is discarded,
+# the password is the dev manifests' "vcpe-development-only", and none of it
+# is, or may be used as, a real operator certificate. Rerunning replaces all
+# of it (both images must then be rebuilt).
+#
+# Needs OpenSSL 3. With OPENSSL unset, runs `openssl` from a Debian container
+# when the local one is not OpenSSL 3 (macOS ships LibreSSL).
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+days=3650
+pass=vcpe-development-only
+web=$repo_root/services/webconfig/container/pki
+xb10=$repo_root/services/xb10/container/pki
+
+if [ -z "${VCPE_PKI_IN_CONTAINER:-}" ] && ! ${OPENSSL:-openssl} version 2>/dev/null | grep -q '^OpenSSL 3'; then
+    exec podman run --rm -e VCPE_PKI_IN_CONTAINER=1 -v "$repo_root:/repo" -w /repo debian:bookworm-slim \
+        bash -c 'apt-get update -qq >/dev/null && apt-get install -y -qq openssl >/dev/null && scripts/make-dev-pki'
+fi
+openssl=${OPENSSL:-openssl}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$web" "$xb10"
+
+"$openssl" req -x509 -newkey rsa:2048 -nodes -days "$days" -sha256 \
+    -subj "/O=vCPE development/CN=vCPE development CA (not for production)" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout "$work/ca.key" -out "$work/ca.crt"
+
+issue() { # name subject extfile
+    "$openssl" req -newkey rsa:2048 -nodes -subj "$2" -keyout "$work/$1.key" -out "$work/$1.csr"
+    "$openssl" x509 -req -in "$work/$1.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
+        -days "$days" -sha256 -extfile "$3" -out "$work/$1.crt"
+}
+
+cat >"$work/server.ext" <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:xconfwebconfig,DNS:xconfwebconfig.dns.podman,DNS:webconfig,DNS:webconfig.dns.podman,DNS:localhost,IP:127.0.0.1
+EOF
+issue server "/O=vCPE development/CN=xconfwebconfig" "$work/server.ext"
+
+cat >"$work/device.ext" <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+EOF
+issue device "/O=vCPE development/CN=vCPE development gateway" "$work/device.ext"
+
+cp "$work/ca.crt" "$web/ca.crt"
+cp "$work/server.crt" "$web/server.crt"
+cp "$work/server.key" "$web/server.key"
+cp "$work/ca.crt" "$xb10/ca.crt"
+"$openssl" pkcs12 -export -inkey "$work/device.key" -in "$work/device.crt" -certfile "$work/ca.crt" \
+    -name devicecert_1 -passout "pass:$pass" -out "$xb10/devicecert_1.pk12"
+printf '%s' "$pass" >"$xb10/devicecert_1.pass"
+chmod 0644 "$web"/* "$xb10"/*
+
+"$openssl" verify -CAfile "$web/ca.crt" "$web/server.crt"
+echo "wrote $web and $xb10"

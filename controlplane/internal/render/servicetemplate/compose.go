@@ -48,15 +48,67 @@ func BuildComposeService(input render.Input, instance plan.Instance, attach Netw
 		svcNets[iface.Role] = attach(iface, isManaged(input.Deployment, iface.Role))
 		externalNetworks[iface.Role] = map[string]any{"external": true, "name": iface.Network}
 	}
-	instanceName := fmt.Sprintf("%s-%d", input.Service.Name, instance.Index+1)
+	instanceName := instance.ComposeServiceName(input.Service.Name)
 	svc = map[string]any{
 		"image":          render.ImageRef(input.Service.Image),
-		"container_name": input.Deployment.Name + "-" + instanceName,
+		"container_name": instance.PodmanContainerName(input.Deployment.Name, input.Service.Name),
 		"hostname":       instanceName,
 		"env_file":       []string{fmt.Sprintf("instances/%d/compose.env", instance.Index+1)},
 		"networks":       svcNets,
 	}
+	if dns := managementDNS(input, instance); len(dns) > 0 {
+		svc["dns"] = dns
+	}
 	return svc, externalNetworks
+}
+
+func managementDNS(input render.Input, instance plan.Instance) []string {
+	if input.Service.Type == "bng" {
+		return nil
+	}
+
+	managementNetwork := ""
+	for _, iface := range instance.Interfaces {
+		if iface.Role != "mgmt" {
+			continue
+		}
+		network := input.Deployment.Network(iface.Role)
+		if network == nil || network.IPAMDriver == "none" || network.IPv4 == nil || network.IPv4.Gateway == "" {
+			return nil
+		}
+		managementNetwork = iface.Network
+		break
+	}
+	if managementNetwork == "" {
+		return nil
+	}
+
+	for _, service := range input.Deployment.Services {
+		if service.Type != "bng" {
+			continue
+		}
+		for _, bngInstance := range service.Instances {
+			for _, iface := range bngInstance.Interfaces {
+				if iface.Role == "mgmt" && iface.Network == managementNetwork && iface.IPv4 != "" {
+					return []string{iface.IPv4}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// AddFirstInstanceNetworkAliases assigns aliases to the first replica's named
+// network attachment when that attachment exists.
+func AddFirstInstanceNetworkAliases(instance plan.Instance, serviceNetworks map[string]any, network string, aliases []string) {
+	if instance.Index != 0 || len(aliases) == 0 {
+		return
+	}
+	attachment, ok := serviceNetworks[network].(map[string]any)
+	if !ok {
+		return
+	}
+	attachment["aliases"] = append([]string(nil), aliases...)
 }
 
 // AttachHealthPublication publishes an instance's own standard health
@@ -66,12 +118,12 @@ func BuildComposeService(input render.Input, instance plan.Instance, attach Netw
 // private `aa-health` network so Podman can still forward the host port. It
 // creates no separate transport proxy service. It is a no-op when healthPort
 // is 0.
-func AttachHealthPublication(input render.Input, instance plan.Instance, healthPort int, topNets, svcNets, svc map[string]any) {
+func AttachHealthPublication(input render.Input, instance plan.Instance, healthPort, containerPort int, topNets, svcNets, svc map[string]any) {
 	if healthPort == 0 {
 		return
 	}
 	ports, _ := svc["ports"].([]string)
-	svc["ports"] = append(ports, fmt.Sprintf("127.0.0.1:%d:9878", healthPort))
+	svc["ports"] = append(ports, fmt.Sprintf("127.0.0.1:%d:%d", healthPort, containerPort))
 	for _, iface := range instance.Interfaces {
 		if isManaged(input.Deployment, iface.Role) {
 			return

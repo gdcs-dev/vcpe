@@ -1,0 +1,6 @@
+[Unit]
+Description=Rebuild /tmp/DCMSettings.conf from Telemetry 2.0's XConf DCM response (vCPE)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vcpe-dcm-settings

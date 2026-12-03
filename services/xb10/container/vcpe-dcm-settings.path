@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Telemetry 2.0's XConf DCM response (vCPE)
+
+[Path]
+PathChanged=/nvram/.t2persistentfolder/DCMresponse.txt
+Unit=vcpe-dcm-settings.service
+
+[Install]
+WantedBy=multi-user.target

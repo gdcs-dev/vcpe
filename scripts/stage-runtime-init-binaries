@@ -53,12 +53,12 @@ By default builds for Linux and auto-detects the target architecture. Override w
     TARGET_GOOS=<goos> TARGET_GOARCH=<goarch>
 
 If no services are provided, stages all known services.
-Known services: bng event-sink gateway oktopus routerd webpa xb10 client
+Known services: bng event-sink gateway oktopus webconfig webpa xb10 client
 EOF
 }
 
-runtime_init_services=(bng event-sink gateway routerd webpa xb10 client)
-health_services=(bng event-sink gateway oktopus routerd webpa xb10)
+runtime_init_services=(bng event-sink gateway webpa xb10 client)
+health_services=(bng event-sink gateway oktopus webconfig webpa xb10)
 
 is_known_service() {
     local name=$1
@@ -78,7 +78,11 @@ fi
 
 services=("$@")
 if [[ ${#services[@]} -eq 0 ]]; then
-    services=("${runtime_init_services[@]}" oktopus)
+    # Every known service, each once: the runtime-init ones, then those that
+    # only need vcpe-healthd (oktopus, webconfig).
+    for service in "${runtime_init_services[@]}" "${health_services[@]}"; do
+        [[ " ${services[*]-} " == *" $service "* ]] || services+=("$service")
+    done
 fi
 
 mkdir -p "$ARTIFACT_BIN_DIR"

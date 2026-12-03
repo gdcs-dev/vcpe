@@ -31,7 +31,7 @@ func resolverRegistry() *Registry {
 	registry.Register(NewParodusClientsProvider("xb10"))
 	registry.Register(NewArgusWebhooksProvider())
 	registry.Register(NewTalariaDevicesProvider())
-	registry.Register(NewWebhookProvider())
+	registry.Register(NewWebhookProvider("event-sink", true))
 	return registry
 }
 

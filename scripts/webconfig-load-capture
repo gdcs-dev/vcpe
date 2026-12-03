@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Serve subdocs from a captured WebConfig response through vCPE's webconfig.
+
+The capture is JSON with the MessagePack already decoded:
+
+    {"subdocs": {"<subdoc>": {"content": {"parameters": [
+        {"name": "...", "value": {...}, "dataType": 12}]},
+        "msgpack_bytes": N, "etag": ...}, ...}, ...}
+
+Each selected subdoc is sanitized, re-encoded to MessagePack (the inner value
+becomes a MessagePack string inside the TR-181 entry, as webcfg expects) and
+stored for the gateway's MAC with the webconfig API
+(POST /api/v1/device/{MAC}/document/{subdoc}), run inside the webconfig
+container. The gateway is then told to sync (ForceSync) and the status its
+webcfg client reports for each subdoc is printed.
+
+A capture from a real device carries that household's credentials and
+operator endpoints, so before anything is sent:
+
+  * privatessid / homessid: every SSID and passphrase is replaced with the lab
+    values (--ssid, --home-ssid, --passphrase); security modes are kept.
+  * every MAC address is replaced with a locally administered one, keyed with
+    a secret made for the run, so the same MAC maps to the same replacement
+    within a run and the replacement cannot be traced back to the device.
+  * a subdoc that still holds a public IPv4 address, a domain name or another
+    credential-like field (key, secret, password, psk, token) is refused. The
+    hotspot subdoc (GRE endpoints, RADIUS secrets) is refused this way.
+
+Usage:
+    scripts/webconfig-load-capture CAPTURE.json --gateway xb10-sim-xb10-1
+    scripts/webconfig-load-capture CAPTURE.json --gateway G --subdocs lan,webui
+    scripts/webconfig-load-capture CAPTURE.json --gateway G --dry-run
+    scripts/webconfig-load-capture CAPTURE.json --export services/webconfig/server/fixture.json
+
+--export writes the sanitized subdocs (decoded JSON, capture order) instead of
+storing them: that file is the webconfig service's built-in fixture.
+
+Only for vCPE's development webconfig service; values are never printed.
+"""
+
+import argparse
+import hashlib
+import hmac
+import ipaddress
+import json
+import re
+import secrets
+import struct
+import subprocess
+import sys
+import time
+
+DEFAULT_EXCLUDE = {"hotspot"}
+SSID_DOCS = {"privatessid": "private", "homessid": "home"}
+MAC_RE = re.compile(r"^([0-9A-Fa-f]{2})([:-]?)([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2"
+                    r"([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})$")
+DOMAIN_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|tv|io|us|ca|uk|de|info|biz)\b", re.I)
+SECRET_KEY_RE = re.compile(r"pass|secret|key|psk|token|credential", re.I)
+
+
+# ---------------------------------------------------------------- MessagePack
+
+def packb(obj):
+    """Minimal MessagePack encoder for JSON values (and bytes as str)."""
+    out = bytearray()
+    _pack(obj, out)
+    return bytes(out)
+
+
+def _pack(obj, out):
+    if obj is None:
+        out.append(0xC0)
+    elif obj is True:
+        out.append(0xC3)
+    elif obj is False:
+        out.append(0xC2)
+    elif isinstance(obj, int):
+        _pack_int(obj, out)
+    elif isinstance(obj, float):
+        out.append(0xCB)
+        out += struct.pack(">d", obj)
+    elif isinstance(obj, (str, bytes)):
+        raw = obj.encode() if isinstance(obj, str) else obj
+        n = len(raw)
+        if n < 32:
+            out.append(0xA0 | n)
+        elif n < 0x100:
+            out += bytes((0xD9, n))
+        elif n < 0x10000:
+            out.append(0xDA)
+            out += struct.pack(">H", n)
+        else:
+            out.append(0xDB)
+            out += struct.pack(">I", n)
+        out += raw
+    elif isinstance(obj, list):
+        n = len(obj)
+        if n < 16:
+            out.append(0x90 | n)
+        elif n < 0x10000:
+            out.append(0xDC)
+            out += struct.pack(">H", n)
+        else:
+            out.append(0xDD)
+            out += struct.pack(">I", n)
+        for item in obj:
+            _pack(item, out)
+    elif isinstance(obj, dict):
+        n = len(obj)
+        if n < 16:
+            out.append(0x80 | n)
+        elif n < 0x10000:
+            out.append(0xDE)
+            out += struct.pack(">H", n)
+        else:
+            out.append(0xDF)
+            out += struct.pack(">I", n)
+        for key, value in obj.items():
+            _pack(key, out)
+            _pack(value, out)
+    else:
+        raise TypeError(f"cannot encode {type(obj).__name__}")
+
+
+def _pack_int(n, out):
+    # Integers are written as int64 (0xd3), as the Go encoder behind
+    # WebConfig does, so unchanged subdocs re-encode to their captured size.
+    if -0x8000000000000000 <= n < 0x8000000000000000:
+        out.append(0xD3)
+        out += struct.pack(">q", n)
+        return
+    if 0 <= n < 0x80:
+        out.append(n)
+    elif -32 <= n < 0:
+        out += struct.pack(">b", n)
+    elif 0 <= n < 0x100:
+        out += bytes((0xCC, n))
+    elif 0 <= n < 0x10000:
+        out.append(0xCD)
+        out += struct.pack(">H", n)
+    elif 0 <= n < 0x100000000:
+        out.append(0xCE)
+        out += struct.pack(">I", n)
+    elif n >= 0:
+        out.append(0xCF)
+        out += struct.pack(">Q", n)
+    elif n >= -0x80:
+        out.append(0xD0)
+        out += struct.pack(">b", n)
+    elif n >= -0x8000:
+        out.append(0xD1)
+        out += struct.pack(">h", n)
+    elif n >= -0x80000000:
+        out.append(0xD2)
+        out += struct.pack(">i", n)
+    else:
+        out.append(0xD3)
+        out += struct.pack(">q", n)
+
+
+def encode_subdoc(content):
+    """TR-181 subdoc bytes: each entry's value is packed and carried as a str."""
+    params = []
+    for entry in content["parameters"]:
+        value = entry["value"]
+        # An empty string (e.g. aker's Delete) is sent as is; anything else is
+        # the decoded inner document.
+        inner = value.encode() if isinstance(value, str) else packb(value)
+        out = {"name": entry["name"], "value": inner}
+        if "dataType" in entry:
+            out["dataType"] = entry["dataType"]
+        params.append(out)
+    return packb({"parameters": params})
+
+
+# ---------------------------------------------------------------- sanitizing
+
+# A plain hash of a MAC can be reversed by hashing every MAC under the
+# vendor's OUI (2^24 tries), so replacements are keyed with a secret that is
+# new on every run and never stored: the same MAC maps to the same
+# replacement within a run, and nothing links it back to the device.
+MAC_KEY = secrets.token_bytes(32)
+
+
+def fake_mac(mac, sep):
+    """Locally administered unicast MAC standing in for the original."""
+    canonical = mac.lower().replace(":", "").replace("-", "").encode()
+    digest = bytearray(hmac.new(MAC_KEY, canonical, hashlib.sha256).digest()[:6])
+    digest[0] = (digest[0] & 0xFC) | 0x02
+    return sep.join(f"{b:02x}" for b in digest) if sep else digest.hex()
+
+
+def sanitize(name, content, args):
+    content = json.loads(json.dumps(content))  # deep copy
+    replaced = {"ssid": 0, "passphrase": 0, "mac": 0}
+
+    if name in SSID_DOCS:
+        prefix = SSID_DOCS[name]
+        ssid = args.ssid if prefix == "private" else args.home_ssid
+        for entry in content["parameters"]:
+            for key, block in entry["value"].items():
+                if key.startswith(f"{prefix}_ssid_") and "SSID" in block:
+                    block["SSID"] = ssid
+                    replaced["ssid"] += 1
+                if key.startswith(f"{prefix}_security_") and "Passphrase" in block:
+                    block["Passphrase"] = args.passphrase
+                    replaced["passphrase"] += 1
+
+    def walk(node):
+        if isinstance(node, dict):
+            return {k: walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        if isinstance(node, str):
+            m = MAC_RE.match(node)
+            if m:
+                replaced["mac"] += 1
+                return fake_mac(node, m.group(2))
+        return node
+
+    content = walk(content)
+    return content, replaced
+
+
+def problems(name, content):
+    """Paths (never values) that would leak operator endpoints or credentials."""
+    found = []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, path + [str(k)])
+                if (SECRET_KEY_RE.search(str(k)) and isinstance(v, str) and v
+                        and not (name in SSID_DOCS and k == "Passphrase")):
+                    found.append(("credential", "/".join(path + [str(k)])))
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, path + [str(i)])
+        elif isinstance(node, str):
+            for token in re.split(r"[\s,;]+", node):
+                try:
+                    if ipaddress.ip_network(token.strip(), strict=False).is_global:
+                        found.append(("public IP", "/".join(path)))
+                        break
+                except ValueError:
+                    pass
+            if DOMAIN_RE.search(node):
+                found.append(("domain", "/".join(path)))
+
+    for entry in content["parameters"]:
+        walk(entry["value"], [entry["name"]])
+    return found
+
+
+# ---------------------------------------------------------------- containers
+
+def podman(*cmd, stdin=None, check=True):
+    result = subprocess.run(["podman", *cmd], input=stdin, capture_output=True)
+    if check and result.returncode != 0:
+        raise SystemExit(f"podman {' '.join(cmd[:3])} ...: {result.stderr.decode(errors='replace').strip()}")
+    return result
+
+
+def gateway_mac(gateway):
+    out = podman("exec", gateway, "cat", "/sys/class/net/erouter0/address").stdout.decode().strip()
+    return out.replace(":", "").upper()
+
+
+def webcfg_log(gateway):
+    """The gateway's webcfg log: the XB10 writes a file, the vCPE Gateway logs to journald."""
+    xb10 = podman("exec", gateway, "cat", "/rdklogs/logs/WEBCONFIGlog.txt.0", check=False)
+    if xb10.returncode == 0:
+        return xb10.stdout.decode(errors="replace")
+    journal = podman("exec", gateway, "journalctl", "-u", "webconfig", "--no-pager", check=False)
+    return journal.stdout.decode(errors="replace")
+
+
+def force_sync(gateway):
+    for cmd in (["dmcli", "eRT", "setv", "Device.X_RDK_WebConfig.ForceSync", "string", "root"],
+                ["rbuscli", "-s", "Device.X_RDK_WebConfig.ForceSync", "string", "root"]):
+        if podman("exec", gateway, *cmd, check=False).returncode == 0:
+            return
+    raise SystemExit(f"could not set Device.X_RDK_WebConfig.ForceSync on {gateway}")
+
+
+STATUS_RE = re.compile(r'"namespace":"([^"]+)","application_status":"([^"]+)"'
+                       r'(?:,"error_code":(\d+),"error_details":"([^"]*)")?')
+
+
+def collect_status(gateway, start_len, names, timeout):
+    status = {}
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for m in STATUS_RE.finditer(webcfg_log(gateway)[start_len:]):
+            ns, state, code, details = m.groups()
+            if ns in names:
+                status[ns] = (state, code, details)
+        if all(n in status and status[n][0] != "pending" for n in names):
+            break
+        time.sleep(3)
+    return status
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("capture", help="captured WebConfig response (decoded JSON)")
+    parser.add_argument("--gateway", help="gateway container (e.g. xb10-sim-xb10-1)")
+    parser.add_argument("--export", metavar="FILE", help="write the sanitized subdocs as JSON instead")
+    parser.add_argument("--webconfig", help="webconfig container (default: <deployment>-webconfig-1)")
+    parser.add_argument("--subdocs", help="comma-separated subdocs (default: all but hotspot)")
+    parser.add_argument("--ssid", default="vcpe-private", help="private SSID (default vcpe-private)")
+    parser.add_argument("--home-ssid", default="vcpe-home", help="home SSID (default vcpe-home)")
+    parser.add_argument("--passphrase", default="vcpe-development-only",
+                        help="private and home passphrase (default vcpe-development-only)")
+    parser.add_argument("--dry-run", action="store_true", help="sanitize and encode only")
+    parser.add_argument("--no-sync", action="store_true", help="store the subdocs, do not ForceSync")
+    parser.add_argument("--timeout", type=int, default=120, help="seconds to wait for statuses")
+    args = parser.parse_args()
+    if not args.gateway and not args.export and not args.dry_run:
+        parser.error("--gateway is required unless --export or --dry-run is given")
+    if not 8 <= len(args.passphrase) <= 63:
+        raise SystemExit("--passphrase must be 8-63 characters")
+
+    with open(args.capture) as f:
+        capture = json.load(f)
+    subdocs = capture["subdocs"]
+    if args.subdocs:
+        names = [n.strip() for n in args.subdocs.split(",") if n.strip()]
+        unknown = [n for n in names if n not in subdocs]
+        if unknown:
+            raise SystemExit(f"not in the capture: {', '.join(unknown)}")
+    else:
+        names = [n for n in subdocs if n not in DEFAULT_EXCLUDE]
+
+    encoded, refused, exported = {}, {}, {}
+    print(f"{'subdoc':26} {'bytes':>6} {'captured':>8}  changes")
+    for name in names:
+        sub = subdocs[name]
+        content, replaced = sanitize(name, sub["content"], args)
+        issues = problems(name, content)
+        if issues:
+            refused[name] = issues
+            print(f"{name:26} {'-':>6} {sub.get('msgpack_bytes', '?'):>8}  REFUSED: "
+                  + ", ".join(sorted({kind for kind, _ in issues})))
+            continue
+        payload = encode_subdoc(content)
+        encoded[name] = payload
+        exported[name] = content
+        changes = ", ".join(f"{n} {k}" for k, n in replaced.items() if n) or "none"
+        print(f"{name:26} {len(payload):>6} {sub.get('msgpack_bytes', '?'):>8}  {changes}")
+    for name, issues in refused.items():
+        for kind, path in issues[:20]:
+            print(f"  {name}: {kind} at {path}", file=sys.stderr)
+    if args.export and encoded:
+        with open(args.export, "w") as f:
+            json.dump(exported, f, indent=2)
+            f.write("\n")
+        print(f"wrote {len(exported)} subdocs to {args.export}")
+    if not encoded or args.dry_run or args.export:
+        return 1 if refused and not encoded else 0
+
+    deployment = args.gateway.rsplit("-", 2)[0]
+    webconfig = args.webconfig or f"{deployment}-webconfig-1"
+    mac = gateway_mac(args.gateway)
+    print(f"storing {len(encoded)} subdocs in {webconfig} for {args.gateway}")
+    for name, payload in encoded.items():
+        result = podman("exec", "-i", webconfig, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+                        "-X", "POST", "-H", "Content-Type: application/msgpack", "--data-binary", "@-",
+                        f"http://127.0.0.1:9000/api/v1/device/{mac}/document/{name}",
+                        stdin=payload, check=False)
+        code = result.stdout.decode().strip()
+        if result.returncode != 0 or not code.startswith("2"):
+            raise SystemExit(f"POST {name}: HTTP {code or '?'} {result.stderr.decode(errors='replace').strip()}")
+    if args.no_sync:
+        return 0
+
+    start_len = len(webcfg_log(args.gateway))
+    force_sync(args.gateway)
+    status = collect_status(args.gateway, start_len, list(encoded), args.timeout)
+    print(f"\n{'subdoc':26} status")
+    for name in encoded:
+        state, code, details = status.get(name, ("no report", None, None))
+        extra = f" (error {code}: {details})" if code and code != "0" else ""
+        print(f"{name:26} {state}{extra}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

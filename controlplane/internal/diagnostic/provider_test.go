@@ -18,7 +18,7 @@ func TestRegistryLookupAndOrdering(t *testing.T) {
 	registry.Register(NewParodusClientsProvider("xb10"))
 	registry.Register(NewArgusWebhooksProvider())
 	registry.Register(NewTalariaDevicesProvider())
-	registry.Register(NewWebhookProvider())
+	registry.Register(NewWebhookProvider("event-sink", true))
 	if _, ok := registry.Lookup(JourneyCPEWebPA, "gateway", "webpa"); !ok {
 		t.Fatal("gateway provider not found")
 	}
@@ -105,7 +105,7 @@ func TestTalariaDevicesProviderContract(t *testing.T) {
 }
 
 func TestWebhookProviderContract(t *testing.T) {
-	provider := NewWebhookProvider()
+	provider := NewWebhookProvider("event-sink", true)
 	graph, err := provider.Expected(ExpectedInput{
 		Deployment: plan.Deployment{Name: "edge"},
 		Source:     plan.Service{Name: "events", Type: "event-sink"},
@@ -128,6 +128,26 @@ func TestWebhookProviderContract(t *testing.T) {
 	}
 	if graph.Journey != JourneyWebhook || graph.Source.Replica != 1 || graph.Target.Type != "webpa" {
 		t.Fatalf("unexpected graph identities: %+v", graph)
+	}
+}
+
+func TestPassiveWebhookProviderContract(t *testing.T) {
+	provider := NewWebhookProvider("passive-subscriber", false)
+	graph, err := provider.Expected(ExpectedInput{
+		Deployment: plan.Deployment{Name: "edge"},
+		Source:     plan.Service{Name: "subscriber", Type: "passive-subscriber"},
+		Instance:   plan.Instance{Index: 0},
+		Target:     plan.Service{Name: "webpa", Type: "webpa"},
+	})
+	if err != nil {
+		t.Fatalf("Expected: %v", err)
+	}
+	capability, ok := provider.(interface{ SupportsActiveCallback() bool })
+	if !ok || capability.SupportsActiveCallback() {
+		t.Fatalf("passive provider active capability = %#v", provider)
+	}
+	if graph.Source.Type != "passive-subscriber" || graph.Journey != JourneyWebhook || len(graph.Edges) != 11 {
+		t.Fatalf("graph = %+v", graph)
 	}
 }
 

@@ -1,7 +1,7 @@
 # Podman vCPE
 
 vCPE is a local development and testing environment for containerized broadband
-components (BNG, GATEWAY, routerd, WebPA, XB10, and client peers) on Podman.
+components (BNG, GATEWAY, WebPA, WebConfig, XB10, and client peers) on Podman.
 
 The only operator command is `vcpe` (the Go control plane). It reconciles a
 declarative desired-state manifest into Podman projects. Top-level scripts in
@@ -31,6 +31,43 @@ On macOS, initialize and start a Podman machine once:
 podman machine init
 podman machine start
 ```
+
+Wireless development requires the dynamic hwsim machine image:
+
+```bash
+podman machine init \
+	--image docker://ghcr.io/gdcs-dev/vcpe/machine-os:6.1
+podman machine set --rootful
+podman machine start
+```
+
+This image intentionally boots with no wireless PHYs. The vCPE control plane
+allocates and attaches declared radios through `/usr/libexec/vcpe/vcpe-hwsim`
+after their target containers start.
+
+Build and run the maintained tri-band, 24-VAP WPA3-Personal example with:
+
+```bash
+vcpe build --manifest manifests/dev/wireless.yaml
+vcpe up --manifest manifests/dev/wireless.yaml
+vcpe status --name wireless
+vcpe down --name wireless
+```
+
+The three stations use `ghcr.io/gdcs-dev/client` built from `services/client`
+through the existing `generic-container` type. Wired clients in
+`manifests/dev/example.yaml` select the same image with `interfaces[]` instead
+of `radios[]`; a client can declare both. Every client manifest sets
+`config.command: ["/usr/local/bin/client"]` because the generated Compose
+entrypoint overrides the image CMD. The former `wireless-client` image, command,
+and status path are not supported; update existing manifests to the new image,
+build context, and command. `vcpe build --manifest <path>` builds the image
+selected by that manifest, and `vcpe stamp` pins its release tag with the other
+first-party services. The development passphrase must contain 8 through 63 printable
+ASCII characters. This development-only manifest carries a literal credential
+so it runs without environment setup; use an `env` or `file` provider for
+non-development deployments. Credentials are not written to ordinary generated
+artifacts.
 
 For host-network reconciliation on macOS, `vcpe` auto-detects and delegates Linux
 network commands to the Podman machine host. You can force delegation explicitly:
@@ -100,6 +137,7 @@ before apply.
 | `bng` | Broadband Network Gateway — DHCP, DNS, iptables NAT |
 | `gateway` | CPE simulator — WAN DHCP client, LAN bridge, NAT |
 | `webpa` | WebPA / WebConfig device-management server |
+| `webconfig` | Development-only WebConfig server for Gateway's bundled `webcfg` client |
 | `event-sink` | XMiDT webhook consumer; logs matching WRP events as structured JSON |
 | `xb10` | XB10 CPE simulator |
 | `oktopus` | Oktopus USP controller |
@@ -107,6 +145,87 @@ before apply.
 
 New workloads are added by registering a new service type in the control plane,
 not by editing the planner or renderer.
+
+### WebConfig Development Service
+
+`webconfig` supplies Gateway's bundled `webcfg` client with MessagePack
+subdocuments from `http://webconfig:9000/api/v1/device/{mac}/config`. It uses
+ephemeral in-container SQLite state and has authentication and external
+connectors disabled. In place of upstream's Kafka consumer, it registers a
+caduceus webhook with the deployment's argus (`/vcpe/webpa-events`) and
+records the subdoc status reports devices send as WebPA events: deployed,
+or failed with the device's error code. Any device gets the development fixture,
+`services/webconfig/server/fixture.json`: it is stored for a device on its
+first request, unless subdocs were already stored for it. The fixture is the
+set of subdocs a real XB10 received (`privatessid`, `homessid`, `lan`, `wan`,
+`webui`, `mesh`, `advsecurity`, `aker`, `xmspeedboost`, `wifimotionsettings`,
+`clienttosteeringprofile`), sanitized: SSIDs `vcpe-private`/`vcpe-home`,
+passphrase `vcpe-development-only`, locally administered MACs, and no
+`hotspot` (operator endpoints). `scripts/webconfig-load-capture` makes such a
+fixture from a captured WebConfig response (`--export`), or stores the
+sanitized subdocs for a running gateway.
+
+The same container also runs the XConf data service
+(`rdkcentral/xconfwebconfig`: firmware, RFC feature control, DCM/log upload
+and Telemetry 2.0 settings) on its own single-node Cassandra, which, like
+the SQLite store, starts fresh on every container start with vCPE's default
+data (`services/webconfig/container/xconf/defaults/*.json`, stored by
+`vcpe-xconf-seed` before XConf starts). The defaults give model `SG417DBCT`
+(XB10) the RFC features and TR-181 values of a real XB10, made by
+`scripts/xconf-rfc-from-capture` from a gateway's RFC store
+(`/opt/secure/RFC`): the account ID becomes `1234567890123456789`, the XConf
+and Telemetry 2.0 URLs point at `https://xconfwebconfig:9443`, every other
+value holding a URL or host name is dropped, and the behavior switches kept
+are listed in the file's `_notes` for review. So that the simulator never
+reboots itself, `AutoReboot` is turned off and the TR-181 values travel in a
+feature that is not `effectiveImmediate` (rfcMgr schedules a
+maintenance-window reboot when it changes a value carried by an
+`effectiveImmediate` feature, and sets the others at once). Other models get
+no RFC data.
+
+The defaults also give `SG417DBCT` DCM settings and a Telemetry 2.0 profile,
+written for vCPE (`dcm-t2-xb10.json`): settings re-checked daily, a log
+upload repository and a profile of 12 TR-181 values (uptime, CPU, memory,
+LAN hosts, Wi-Fi channels and clients) reported every 15 minutes. Both point
+at receivers in this container (`services/webconfig/server/uploads.go`), so
+nothing goes to an operator service:
+
+* Telemetry 2.0 reports are posted, with the device certificate, to
+  `https://xconfwebconfig:9443/vcpe/telemetry`; `GET /vcpe/telemetry`
+  (`?limit=N`) lists the latest, newest first.
+* Log uploads use the two steps an XB10's uploader uses with S3: it asks
+  `https://xconfwebconfig:9443/vcpe/logs/s3` for an upload URL, then PUTs the
+  archive there without a client certificate, so those one-time URLs are on
+  a separate HTTPS port, 9444. `GET /vcpe/logs` lists the archives and
+  `GET /vcpe/logs/<file>` returns one.
+
+The container keeps the latest 200 reports and 20 archives
+(`VCPE_TELEMETRY_KEEP`, `VCPE_LOGS_KEEP`), which, like the stores, start
+empty with it. There are no firmware defaults: the XB10 simulator has no
+firmware download client. The service answers to `xconfwebconfig` as
+well as `webconfig`; requests for XConf's paths (`/xconf/`,
+`/estbfirmware/`, `/featureControl/`, `/loguploader/`) on port 9000 go to
+XConf, so `http://xconfwebconfig:9000/...` reaches it. Its external
+integrations (SAT tokens, device, account, tagging and group services) point
+at a closed local port. XConf takes a minute or so to start after the
+container (its health probe, `xconf`, turns healthy then); until it first
+answers, XConf requests wait for it, up to 20 s (`WEBCONFIG_XCONF_WAIT`,
+below the gateways' 30 s timeouts), rather than fail, so a gateway started
+with the container gets its settings at first boot.
+
+Both services are also served over HTTPS with client certificates on port
+9443, for gateways whose clients only fetch over HTTPS with their device
+certificate (an XB10's XConf clients). The certificates are a development
+PKI made by `scripts/make-dev-pki`: a throwaway CA (its key is discarded), a
+server certificate for `webconfig`/`xconfwebconfig` in
+`services/webconfig/container/pki/`, and a gateway client certificate
+(PKCS#12, password `vcpe-development-only`) in
+`services/xb10/container/pki/`, which the meta-rdk-container XB10 simulator
+installs as its device certificate. Rerunning the script replaces all of
+them; both images must then be rebuilt. None of it is a real certificate.
+
+It is only for isolated local development and testing; it MUST NOT be used
+as a production deployment pattern.
 
 ## Network Fields
 
@@ -117,9 +236,10 @@ IPs from the explicit `interfaces[].ipv4` values in the manifest.
 
 ## State Schema Cutover
 
-Persisted state is stamped with `schemaVersion: vcpe.dev/v1`. If you run against
-a state root written by an incompatible schema, `vcpe` refuses to operate and
-directs you to reset it:
+Persisted state is stamped with `schemaVersion: vcpe.dev/state/v3`. The v2
+wireless snapshot shape is incompatible; there is no automatic conversion.
+Tear down active deployments with the old binary, then use the v3 binary to
+reset and re-stamp the root before applying new manifests:
 
 ```bash
 controlplane/bin/vcpe state reset

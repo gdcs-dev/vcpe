@@ -110,6 +110,34 @@ sed \
     -e 's/10\.7\.200/10.94.200/g' \
     -e 's/10\.7\.201/10.94.201/g' \
     "$manifest_source" >"$manifest"
+# The xb10 manifests have no event-sink; add the subscriber this diagnostic
+# delivers to. ARGUS_BASIC_AUTH matches webpa's baked-in dev Argus credentials
+# (services/webpa/assets/argus.yaml authx.inbound.basic).
+export manifest
+ruby -ryaml -e '
+document = YAML.load_file(ENV.fetch("manifest"))
+services = document.fetch("spec").fetch("services")
+unless services.any? { |service| service["type"] == "event-sink" }
+  xb10 = services.index { |service| service["type"] == "xb10" } || services.length
+  services.insert(xb10, {
+    "name" => "event-sink", "type" => "event-sink", "replicas" => 1,
+    "image" => { "repository" => "ghcr.io/gdcs-dev/event-sink", "tag" => "dev",
+                 "pullPolicy" => "build-if-missing", "buildContext" => "services/event-sink",
+                 "containerfile" => "services/event-sink/Containerfile" },
+    "interfaces" => [{ "role" => "mgmt" }],
+    "config" => { "env" => {
+      "ARGUS_URL" => "http://argus:6600",
+      "ARGUS_BASIC_AUTH" => "dXNlcjpwYXNz",
+      "WEBHOOK_URL" => "http://event-sink:8080/webhook",
+      "WEBHOOK_EVENTS_REGEX" => ".*",
+      "WEBHOOK_DEVICE_MATCHER" => ".*",
+      "WEBHOOK_SECRET" => "vcpe-dev-webhook-secret",
+      "LISTEN_ADDR" => ":8080",
+    } },
+    "dependsOn" => ["bng"],
+  })
+end
+File.write(ENV.fetch("manifest"), YAML.dump(document))'
 "$vcpe" up --manifest "$manifest" --state-root "$state_root"
 
 wait_for_registration

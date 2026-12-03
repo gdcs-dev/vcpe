@@ -65,17 +65,11 @@ func TestRendererArtifactInventory(t *testing.T) {
 				if _, ok := artifacts["entrypoint.sh"]; !ok {
 					t.Errorf("missing generic-container entrypoint; got %v", artifactKeys(artifacts))
 				}
-				for key := range artifacts {
-					if strings.HasPrefix(key, "instances/") {
-						t.Errorf("generic-container unexpectedly emitted per-instance artifact %q", key)
-					}
-				}
-			} else {
-				for _, index := range []int{1, 2} {
-					key := fmt.Sprintf("instances/%d/compose.env", index)
-					if _, ok := artifacts[key]; !ok {
-						t.Errorf("missing one-based replica artifact %q; got %v", key, artifactKeys(artifacts))
-					}
+			}
+			for _, index := range []int{1, 2} {
+				key := fmt.Sprintf("instances/%d/compose.env", index)
+				if _, ok := artifacts[key]; !ok {
+					t.Errorf("missing one-based replica artifact %q; got %v", key, artifactKeys(artifacts))
 				}
 			}
 			for key := range artifacts {
@@ -137,21 +131,21 @@ func TestRenderersPreserveManifestPorts(t *testing.T) {
 func TestRendererComposeSemantics(t *testing.T) {
 	types.Register()
 	tests := []struct {
-		typeName        string
-		healthPublished bool
-		pinsIPv4        bool
-		pinsMAC         bool
-		externalName    string
-		containerName   string
-		hostname        string
+		typeName            string
+		healthContainerPort int
+		pinsIPv4            bool
+		pinsMAC             bool
+		externalName        string
+		containerName       string
+		hostname            string
 	}{
-		{typeName: "bng", healthPublished: true, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
-		{typeName: "event-sink", healthPublished: true, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "bng", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "event-sink", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
 		{typeName: "gateway", pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
-		{typeName: "generic-container", externalName: "${IFACE_MGMT_NETWORK}", containerName: "${DEPLOYMENT_NAME}-${SERVICE_NAME}-%d", hostname: "${SERVICE_NAME}-%d"},
-		{typeName: "oktopus", healthPublished: true, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
-		{typeName: "webpa", healthPublished: true, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
-		{typeName: "xb10", healthPublished: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "generic-container", externalName: "${IFACE_MGMT_NETWORK}", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "oktopus", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "webpa", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "xb10", healthContainerPort: 9878, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.typeName, func(t *testing.T) {
@@ -204,7 +198,7 @@ func TestRendererComposeSemantics(t *testing.T) {
 				if _, ok := attachment["ipv4_address"]; ok != testCase.pinsIPv4 {
 					t.Errorf("ipv4_address present = %t, want %t", ok, testCase.pinsIPv4)
 				}
-				if testCase.healthPublished && !containsComposeValue(workload["ports"], fmt.Sprintf("127.0.0.1:%d:9878", 46999+index)) {
+				if testCase.healthContainerPort != 0 && !containsComposeValue(workload["ports"], fmt.Sprintf("127.0.0.1:%d:%d", 46999+index, testCase.healthContainerPort)) {
 					t.Errorf("ports = %#v, want health publication for replica %d", workload["ports"], index)
 				}
 			}

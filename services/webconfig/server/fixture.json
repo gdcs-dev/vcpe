@@ -1,0 +1,392 @@
+{
+  "privatessid": {
+    "parameters": [
+      {
+        "name": "Device.WiFi.Private",
+        "value": {
+          "private_ssid_2g": {
+            "SSID": "vcpe-private",
+            "Enable": true,
+            "SSIDAdvertisementEnabled": true
+          },
+          "private_ssid_5g": {
+            "SSID": "vcpe-private",
+            "Enable": true,
+            "SSIDAdvertisementEnabled": true
+          },
+          "private_ssid_5gl": {
+            "SSID": "vcpe-private",
+            "Enable": true,
+            "SSIDAdvertisementEnabled": true
+          },
+          "private_ssid_5gu": {
+            "SSID": "vcpe-private",
+            "Enable": true,
+            "SSIDAdvertisementEnabled": true
+          },
+          "private_ssid_6g": {
+            "SSID": "vcpe-private",
+            "Enable": true,
+            "SSIDAdvertisementEnabled": true
+          },
+          "private_security_2g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "private_security_5g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "private_security_5gl": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "private_security_5gu": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "private_security_6g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal"
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "homessid": {
+    "parameters": [
+      {
+        "name": "Device.WiFi.Home",
+        "value": {
+          "home_ssid_2g": {
+            "SSID": "vcpe-home",
+            "Enable": false,
+            "SSIDAdvertisementEnabled": false
+          },
+          "home_ssid_5g": {
+            "SSID": "vcpe-home",
+            "Enable": false,
+            "SSIDAdvertisementEnabled": false
+          },
+          "home_ssid_5gl": {
+            "SSID": "vcpe-home",
+            "Enable": false,
+            "SSIDAdvertisementEnabled": false
+          },
+          "home_ssid_5gu": {
+            "SSID": "vcpe-home",
+            "Enable": false,
+            "SSIDAdvertisementEnabled": false
+          },
+          "home_ssid_6g": {
+            "SSID": "vcpe-home",
+            "Enable": false,
+            "SSIDAdvertisementEnabled": true
+          },
+          "home_security_2g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "home_security_5g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "home_security_5gl": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "home_security_5gu": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal-Transition"
+          },
+          "home_security_6g": {
+            "Passphrase": "vcpe-development-only",
+            "EncryptionMethod": "AES",
+            "ModeEnabled": "WPA3-Personal"
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "advsecurity": {
+    "parameters": [
+      {
+        "name": "Device.DeviceInfo.X_RDKCENTRAL-COM_AdvancedSecurity.Data",
+        "value": {
+          "advsecurity": {
+            "FingerPrintEnable": true,
+            "SoftflowdEnable": false,
+            "SafeBrowsingEnable": false,
+            "ParentalControlActivate": false,
+            "PrivacyProtectionActivate": false,
+            "ApcAppBlockerActivate": false
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "webui": {
+    "parameters": [
+      {
+        "name": "Device.X_RDK_WebUI.Data",
+        "value": {
+          "webui": {
+            "Mode": "MSOonly"
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "aker": {
+    "parameters": [
+      {
+        "name": "Device.DeviceInfo.X_RDKCENTRAL-COM_Aker.Delete",
+        "value": "",
+        "dataType": 12
+      }
+    ]
+  },
+  "wifimotionsettings": {
+    "parameters": [
+      {
+        "name": "Device.DeviceInfo.X_RDKCENTRAL-COM_xOpsDeviceMgmt.MWO.WifiMotionSettings",
+        "value": {
+          "wifimotionsettings": {
+            "wfm_enable": false
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "mesh": {
+    "parameters": [
+      {
+        "name": "Device.DeviceInfo.X_RDKCENTRAL-COM_xOpsDeviceMgmt.Mesh.Data",
+        "value": {
+          "mesh": {
+            "Enable": false,
+            "Ethbhaul": true
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "xmspeedboost": {
+    "parameters": [
+      {
+        "name": "Device.X_RDK_Speedboost.Data",
+        "value": {
+          "xmspeedboost": {
+            "xm_speedboost_rules": [
+              "82:7b:84:b5:b5:81"
+            ],
+            "absolute": [
+              {
+                "unix_time": 1795444418,
+                "indexes": [
+                  0
+                ]
+              },
+              {
+                "unix_time": 1795487618,
+                "indexes": []
+              }
+            ]
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "wan": {
+    "parameters": [
+      {
+        "name": "Device.NAT.X_CISCO_COM_DMZ.Data",
+        "value": {
+          "wan": {
+            "Enable": false,
+            "InternalIP": ""
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "lan": {
+    "parameters": [
+      {
+        "name": "Device.DHCPv4.Server.Lan",
+        "value": {
+          "lan": {
+            "DhcpServerEnable": true,
+            "LanIPAddress": "10.0.0.1",
+            "LanSubnetMask": "255.255.255.0",
+            "DhcpStartIPAddress": "10.0.0.2",
+            "DhcpEndIPAddress": "10.0.0.253",
+            "LeaseTime": 172800
+          }
+        },
+        "dataType": 12
+      }
+    ]
+  },
+  "clienttosteeringprofile": {
+    "parameters": [
+      {
+        "name": "Device.DeviceInfo.X_RDKCENTRAL-COM_xOpsDeviceMgmt.MWO.ClientProfileData",
+        "value": {
+          "DeviceToSteeringProfile": [
+            {
+              "mac_addr": "2a:fd:29:ef:c9:a9",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "d2:c5:aa:5c:82:a6",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "ca:0b:92:f4:86:07",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "ae:88:d1:96:a8:3f",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "ca:0d:73:02:bc:88",
+              "prof_id": 14
+            },
+            {
+              "mac_addr": "16:55:07:c6:33:be",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "be:f5:a5:50:a6:0b",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "8a:34:15:48:39:15",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "42:81:b6:82:d4:29",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "b2:7b:e9:ab:c8:2c",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "be:e2:cc:ff:98:75",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "82:31:68:21:2f:63",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "02:52:7c:df:c4:a1",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "06:b9:79:5c:6b:9b",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "6a:77:6e:14:64:9c",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "8a:2a:f8:0b:4e:6d",
+              "prof_id": 11
+            },
+            {
+              "mac_addr": "8a:24:65:bc:aa:c3",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "06:23:29:2a:a5:eb",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "7e:fd:33:c4:79:6e",
+              "prof_id": 14
+            },
+            {
+              "mac_addr": "3a:85:89:46:5c:80",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "22:f7:2c:56:9a:7f",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "02:3d:01:29:66:6e",
+              "prof_id": 14
+            },
+            {
+              "mac_addr": "12:44:58:8f:7a:58",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "0e:3d:4a:bd:65:fd",
+              "prof_id": 14
+            },
+            {
+              "mac_addr": "92:81:cd:d9:c8:db",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "de:03:03:64:7f:7c",
+              "prof_id": 14
+            },
+            {
+              "mac_addr": "9e:e7:b3:de:0e:61",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "82:1d:f1:ca:43:4f",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "9a:1e:21:61:30:74",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "02:bd:6e:c7:37:c7",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "26:23:2a:fa:67:a2",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "fe:09:94:d5:94:62",
+              "prof_id": 8
+            },
+            {
+              "mac_addr": "d6:29:c2:79:93:4f",
+              "prof_id": 11
+            }
+          ]
+        },
+        "dataType": 12
+      }
+    ]
+  }
+}
