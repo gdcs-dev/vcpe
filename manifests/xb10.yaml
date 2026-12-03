@@ -81,7 +81,7 @@ spec:
       replicas: 1
       image:
         repository: ghcr.io/gdcs-dev/bng
-        tag: v0.3.3
+        tag: v0.3.4
         pullPolicy: always-pull
         buildContext: services/bng
       interfaces:
@@ -119,7 +119,7 @@ spec:
       replicas: 1
       image:
         repository: ghcr.io/gdcs-dev/webpa
-        tag: v0.3.3
+        tag: v0.3.4
         pullPolicy: always-pull
         buildContext: services/webpa
         containerfile: services/webpa/Containerfile
@@ -147,7 +147,7 @@ spec:
       replicas: 1
       image:
         repository: ghcr.io/gdcs-dev/xb10
-        tag: v0.3.3
+        tag: v0.3.4
         pullPolicy: always-pull
         buildContext: services/xb10
         containerfile: services/xb10/Containerfile
