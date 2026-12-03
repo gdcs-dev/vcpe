@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { parse, validateWireless } from '../yaml/parse';
-import { wirelessLinks } from './wirelessLinks';
+import { wirelessLinks, wirelessLinkId, type WirelessLink } from './wirelessLinks';
 
 // __dirname = .../extensions/vcpe-visual-editor/webview/src/edges/ → 5 levels up is the repo root.
 const manifest = (name: string) => {
@@ -35,6 +35,15 @@ describe('wireless links', () => {
     radio.roaming!.media = ['root-access', 'remote-access'];
     radio.medium = 'root-access';
     expect(validateWireless(model)).toContain('cannot combine');
+  });
+
+  it('gives distinct service/radio pairs distinct edge IDs', () => {
+    const link = (station: string, stationRadio: string): WirelessLink => ({
+      station, stationRadio, accessPoint: 'gateway', apRadio: 'ap', slot: 0, medium: 'rf24', network: 'home',
+    });
+    expect(wirelessLinkId(link('client-a', 'wifi'))).not.toBe(wirelessLinkId(link('client', 'a-wifi')));
+    const ids = wirelessLinks(manifest('mesh-roaming.yaml')).map(wirelessLinkId);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('keeps fixed-medium links on the tri-band manifest', () => {

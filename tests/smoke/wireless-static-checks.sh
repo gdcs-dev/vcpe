@@ -57,9 +57,15 @@ bash tests/smoke/client-bootstrap.sh
 bash tests/smoke/controlplane-wireless-fake-manager.sh
 bash tests/smoke/wireless-credential-container-leak.sh
 bash tests/smoke/wireless-security-image-capabilities.sh
-openspec validate tri-band-multi-vap-wireless --strict
-openspec validate wireless-mesh-backhaul --strict
-openspec validate wireless-rf-roaming-scenarios --strict
+# openspec/ is git-ignored local design notes, so a clean checkout has no
+# specs to validate: check them only where they and the CLI are present.
+for spec in tri-band-multi-vap-wireless wireless-mesh-backhaul wireless-rf-roaming-scenarios; do
+    if [[ -d openspec/specs/$spec ]] && command -v openspec >/dev/null 2>&1; then
+        openspec validate "$spec" --strict
+    else
+        echo "skipping openspec validate $spec: no local openspec/specs/$spec or openspec CLI" >&2
+    fi
+done
 git diff --check
 
 echo 'wireless static checks: ok'

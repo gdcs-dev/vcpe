@@ -8,6 +8,14 @@ export interface WirelessLink {
 }
 
 /**
+ * A unique edge ID for a link. Names may contain "-", so joining them with it
+ * is ambiguous (client-a/wifi vs client/a-wifi); a JSON array is not.
+ */
+export function wirelessLinkId(link: WirelessLink): string {
+  return 'wireless:' + JSON.stringify([link.station, link.stationRadio, link.accessPoint, link.apRadio, link.slot]);
+}
+
+/**
  * Every station-to-VAP link the manifest allows. A fixed station links to the
  * VAP on its medium; a roaming station links to each candidate VAP on any of
  * its roaming media.

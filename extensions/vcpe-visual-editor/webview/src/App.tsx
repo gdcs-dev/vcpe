@@ -15,7 +15,7 @@ import { useManifestStore } from './store/manifestStore';
 import { ServiceNode, type ServiceNodeData, type ServiceItem } from './nodes/ServiceNode';
 import { InterfaceEdge } from './edges/InterfaceEdge';
 import { DependsOnEdge } from './edges/DependsOnEdge';
-import { wirelessLinks } from './edges/wirelessLinks';
+import { wirelessLinks, wirelessLinkId } from './edges/wirelessLinks';
 
 import { TypePalette } from './panels/TypePalette';
 import { PropertyPanel } from './panels/PropertyPanel';
@@ -218,7 +218,7 @@ export default function App() {
 
       for (const link of wirelessLinks(model)) {
         edges.push({
-          id: `wireless-${link.station}-${link.stationRadio}-${link.accessPoint}-${link.apRadio}-${link.slot}`,
+          id: wirelessLinkId(link),
           source: `service:${link.accessPoint}`, target: `service:${link.station}`,
           sourceHandle: `vap-${link.apRadio}-${link.slot}`, targetHandle: `station-${link.stationRadio}`,
           label: `${link.medium} · ${link.network}`, style: {stroke: '#76ae80'},
