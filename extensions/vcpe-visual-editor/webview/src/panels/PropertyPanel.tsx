@@ -230,8 +230,11 @@ function ServiceForm({ model, service, onMutation, rawYaml }: { model: ManifestM
           return <div key={radio.name} style={{ marginBottom: 12 }}>
             <Field label="Radio" value={radio.name} readOnly />
             <Field label="Device" value={radio.device} onCommit={value => commit([...path, 'device'], value)} />
-            <SelectField label="Medium" value={radio.medium} options={model.spec.wirelessMedia?.map(medium => medium.name) ?? []}
-              onChange={value => commit([...path, 'medium'], value)} />
+            {radio.roaming
+              // A roaming station must not also get a fixed medium.
+              ? <Field label="Roaming media" value={radio.roaming.media.join(', ')} readOnly />
+              : <SelectField label="Medium" value={radio.medium} options={model.spec.wirelessMedia?.map(medium => medium.name) ?? []}
+                onChange={value => commit([...path, 'medium'], value)} />}
             {radio.mode === 'station' ? <>
               <SelectField label="Profile" value={radio.network ?? ''} options={model.spec.wirelessNetworks?.map(profile => profile.name) ?? []}
                 onChange={value => commit([...path, 'network'], value)} />

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Handle, Position, NodeProps } from '@xyflow/react';
 import { roleColor } from '../utils/roleColor';
-import type { Radio } from '../yaml/parse';
+import { radioMedia, type Radio } from '../yaml/parse';
 
 export interface NetworkChip {
   role: string;
@@ -149,7 +149,7 @@ export function ServiceNode({ data, selected }: NodeProps<ServiceNodeData>) {
         );
       })}
       {data.radios.map(radio => <div key={radio.name} style={{ borderTop: '1px solid #333', fontSize: 11 }}>
-        <div style={{ padding: '5px 10px', color: '#b4d2ac' }}>{radio.name} · {radio.medium} · {radio.mode}</div>
+        <div style={{ padding: '5px 10px', color: '#b4d2ac' }}>{radio.name} · {radioMedia(radio).join(' / ')} · {radio.mode}</div>
         {radio.mode === 'station' ? <div style={{ position: 'relative', padding: '3px 28px', color: '#bbb' }}>
           <Handle type="source" position={Position.Left} id={`station-${radio.name}`} style={{ left: 4, width: 10, height: 10, background: '#76ae80' }} />
           {radio.network}

@@ -15,6 +15,7 @@ import { useManifestStore } from './store/manifestStore';
 import { ServiceNode, type ServiceNodeData, type ServiceItem } from './nodes/ServiceNode';
 import { InterfaceEdge } from './edges/InterfaceEdge';
 import { DependsOnEdge } from './edges/DependsOnEdge';
+import { wirelessLinks } from './edges/wirelessLinks';
 
 import { TypePalette } from './panels/TypePalette';
 import { PropertyPanel } from './panels/PropertyPanel';
@@ -215,24 +216,17 @@ export default function App() {
         }
       }
 
-      for (const station of model.spec.services) {
-        for (const radio of station.radios ?? []) {
-          if (radio.mode !== 'station') continue;
-          for (const accessPoint of model.spec.services) {
-            for (const ap of accessPoint.radios ?? []) {
-              if (ap.mode !== 'ap' || ap.medium !== radio.medium) continue;
-              const vap = ap.vaps?.find(item => item.network === radio.network);
-              if (!vap) continue;
-              edges.push({
-                id: `wireless-${station.name}-${radio.name}-${accessPoint.name}-${ap.name}-${vap.slot}`,
-                source: `service:${accessPoint.name}`, target: `service:${station.name}`,
-                sourceHandle: `vap-${ap.name}-${vap.slot}`, targetHandle: `station-${radio.name}`,
-                label: `${radio.medium} · ${radio.network}`, style: {stroke: '#76ae80'},
-                markerEnd: {type: MarkerType.ArrowClosed, color: '#76ae80'},
-              });
-            }
-          }
-        }
+      for (const link of wirelessLinks(model)) {
+        edges.push({
+          id: `wireless-${link.station}-${link.stationRadio}-${link.accessPoint}-${link.apRadio}-${link.slot}`,
+          source: `service:${link.accessPoint}`, target: `service:${link.station}`,
+          sourceHandle: `vap-${link.apRadio}-${link.slot}`, targetHandle: `station-${link.stationRadio}`,
+          label: `${link.medium} · ${link.network}`, style: {stroke: '#76ae80'},
+          markerEnd: {type: MarkerType.ArrowClosed, color: '#76ae80'},
+          // onReconnect only rewires iface-* handles; dragging a wireless end
+          // would move the line without changing any radio in the manifest.
+          reconnectable: false,
+        });
       }
 
       // ── Network edges: one edge per (service-pair, shared-network-role) ─────

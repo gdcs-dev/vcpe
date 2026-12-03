@@ -24,6 +24,13 @@ export interface VAP { slot: number; network: string; bridge: string }
 export interface Radio {
   name: string; mode: string; medium: string; device: string;
   network?: string; vaps?: VAP[]; addressing?: string; defaultRoute?: boolean;
+  /** A roaming station has no fixed medium: it may join an AP on any of these. */
+  roaming?: { media: string[] };
+}
+
+/** The media a radio can use: its fixed medium, or a roaming station's media. */
+export function radioMedia(radio: Radio): string[] {
+  return radio.medium ? [radio.medium] : radio.roaming?.media ?? [];
 }
 export interface SecretRef { name: string; provider: string; key: string }
 export interface Service {
@@ -70,10 +77,29 @@ export function validateWireless(model: ManifestModel): string | null {
   }
   const apPairs = new Map<string, number>();
   const stations: string[] = [];
+  const roamingStations: { name: string; pairs: string[] }[] = [];
   for (const service of model.spec.services) {
     for (const radio of service.radios ?? []) {
+      if (radio.mode === 'station' && radio.roaming) {
+        if (radio.medium) return `Station ${radio.name} cannot combine a fixed medium with roaming media`;
+        const names = radio.roaming.media;
+        if (names.length === 0) return `Station ${radio.name} needs roaming media`;
+        if (new Set(names).size !== names.length) return `Station ${radio.name} repeats a roaming medium`;
+        const profile = profiles.find(item => item.name === radio.network);
+        if (!profile) return `Station ${radio.name} references an unknown profile`;
+        for (const name of names) {
+          const medium = media.find(item => item.name === name);
+          if (!medium) return `Radio ${radio.name} references an unknown medium`;
+          if (medium.band === '6ghz' && profile.security !== 'wpa3-personal') return `6 GHz requires WPA3-Personal: ${profile.name}`;
+        }
+        roamingStations.push({ name: radio.name, pairs: names.map(name => `${name}/${radio.network}`) });
+        continue;
+      }
       const medium = media.find(item => item.name === radio.medium);
       if (!medium) return `Radio ${radio.name} references an unknown medium`;
+      // A mesh backhaul radio carries no VAPs or profile; the control plane
+      // checks the rest of its mesh settings.
+      if (radio.mode === 'mesh') continue;
       if (radio.mode === 'station') {
         const profile = profiles.find(item => item.name === radio.network);
         if (!profile) return `Station ${radio.name} references an unknown profile`;
@@ -96,7 +122,17 @@ export function validateWireless(model: ManifestModel): string | null {
       }
     }
   }
-  if ([...apPairs.values()].some(count => count > 1)) return 'A medium/profile pair has multiple AP VAPs';
+  // A roaming station needs two or more candidate AP VAPs across its media.
+  const roamingPairs = new Set<string>();
+  for (const station of roamingStations) {
+    station.pairs.forEach(pair => roamingPairs.add(pair));
+    const candidates = station.pairs.reduce((sum, pair) => sum + (apPairs.get(pair) ?? 0), 0);
+    if (candidates < 2) return `Roaming station ${station.name} needs at least two AP VAPs on its media`;
+  }
+  // Several AP VAPs may share a medium/profile pair only for roaming stations,
+  // and then no fixed-medium station may use that pair.
+  if ([...apPairs].some(([pair, count]) => count > 1 && (!roamingPairs.has(pair) || stations.includes(pair))))
+    return 'A medium/profile pair has multiple AP VAPs';
   if (stations.some(pair => apPairs.get(pair) !== 1)) return 'A station needs exactly one AP VAP on its medium/profile';
   return null;
 }
@@ -258,7 +294,12 @@ function parseService(node: YAMLMap): Service {
 
 function parseRadio(radio: YAMLMap): Radio {
   const vapsNode = radio.get('vaps', true);
+  const roamingNode = radio.get('roaming', true);
+  const roamingMedia = isMap(roamingNode) ? roamingNode.get('media', true) : undefined;
   return {
+      ...(isMap(roamingNode) ? {
+        roaming: { media: isSeq(roamingMedia) ? roamingMedia.items.map(s => String(isScalar(s) ? s.value : s)) : [] },
+      } : {}),
       name: getString(radio, 'name') ?? '', mode: getString(radio, 'mode') ?? '',
       medium: getString(radio, 'medium') ?? '', device: getString(radio, 'device') ?? '',
       network: getString(radio, 'network'), addressing: getString(radio, 'addressing'),
