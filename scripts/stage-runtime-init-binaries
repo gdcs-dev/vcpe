@@ -78,7 +78,11 @@ fi
 
 services=("$@")
 if [[ ${#services[@]} -eq 0 ]]; then
-    services=("${runtime_init_services[@]}" oktopus)
+    # Every known service, each once: the runtime-init ones, then those that
+    # only need vcpe-healthd (oktopus, webconfig).
+    for service in "${runtime_init_services[@]}" "${health_services[@]}"; do
+        [[ " ${services[*]-} " == *" $service "* ]] || services+=("$service")
+    done
 fi
 
 mkdir -p "$ARTIFACT_BIN_DIR"

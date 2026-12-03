@@ -78,7 +78,16 @@ func main() {
 		next:    server.GetRouter(false),
 		seen:    map[string]bool{},
 	})
-	handleXconf(mux)
+	xconfWait := handleXconf(mux)
+	// Upstream sets the :9000 server's WriteTimeout from
+	// webconfig.server.write_timeout_in_secs. Its deadline starts when a
+	// request arrives, so it must outlast the XConf startup wait plus XConf's
+	// answer, or a held request's response is dropped.
+	if minimum := xconfWait + xconfResponseAllowance; server.WriteTimeout > 0 && server.WriteTimeout < minimum {
+		log.WithFields(log.Fields{"configured": server.WriteTimeout.String(), "now": minimum.String()}).
+			Info("HTTP write timeout raised to cover the XConf startup wait")
+		server.WriteTimeout = minimum
+	}
 	up, err := newUploadsFromEnv()
 	failIf(err)
 	up.handle(mux)

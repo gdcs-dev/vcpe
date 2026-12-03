@@ -53,7 +53,13 @@ func xconfProxy() (http.Handler, *url.URL) {
 	return proxy, u
 }
 
-func handleXconf(mux *http.ServeMux) {
+// xconfResponseAllowance is the time XConf's own answer may take once the
+// startup wait is over; the HTTP server's write deadline must cover both.
+const xconfResponseAllowance = 30 * time.Second
+
+// handleXconf routes XConf's paths to it and returns how long a request may
+// wait for XConf to start.
+func handleXconf(mux *http.ServeMux) time.Duration {
 	proxy, target := xconfProxy()
 	wait := 20 * time.Second
 	if d, err := time.ParseDuration(os.Getenv("WEBCONFIG_XCONF_WAIT")); err == nil && d >= 0 {
@@ -63,6 +69,7 @@ func handleXconf(mux *http.ServeMux) {
 	for _, prefix := range xconfPathPrefixes {
 		mux.Handle(prefix, handler)
 	}
+	return wait
 }
 
 // xconfStartupWait holds requests until XConf accepts connections, once.
