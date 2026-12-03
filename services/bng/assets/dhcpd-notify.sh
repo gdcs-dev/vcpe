@@ -9,7 +9,7 @@ map_file=${DHCPD_NOTIFY_MAP_FILE:-/etc/dnsmasq.dhcp-hosts.map}
 state_file=${DHCPD_NOTIFY_STATE_FILE:-/var/lib/dhcp/dnsmasq-dhcp.state}
 hosts_file=${DHCPD_NOTIFY_HOSTS_FILE:-/etc/dnsmasq.dhcp.hosts}
 log_file=${DHCPD_NOTIFY_LOG_FILE:-/var/log/dhcpd-notify.log}
-lock_dir=${DHCPD_NOTIFY_LOCK_DIR:-/run/dhcpd-notify.lock}
+lock_file=${DHCPD_NOTIFY_LOCK_FILE:-/run/dhcpd-notify.pid-lock}
 
 normalize_mac() {
 	local raw
@@ -41,17 +41,41 @@ lookup_mapped_aliases() {
 	' "$map_file"
 }
 
+# The lock is a symlink whose target is the holder's PID: `ln -s` creates it
+# atomically with the PID in it, and a waiter that finds the holder gone (a
+# killed hook never runs its EXIT trap) breaks the lock instead of waiting on
+# it forever. Portable, unlike flock(1), which the release gate's host lacks.
 acquire_lock() {
-	local attempt
+	local attempt holder stale
 	for attempt in $(seq 1 200); do
-		if mkdir "$lock_dir" 2>/dev/null; then
-			trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
+		if ln -s "$$" "$lock_file" 2>/dev/null; then
+			trap 'release_lock' EXIT
 			return 0
+		fi
+		holder=$(readlink "$lock_file" 2>/dev/null || true)
+		if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+			# Move the stale lock aside (atomic), then make sure it was still
+			# the dead holder's: another waiter may have broken it and a live
+			# process taken it in between.
+			stale="${lock_file}.stale.$$"
+			if mv "$lock_file" "$stale" 2>/dev/null; then
+				if [[ "$(readlink "$stale" 2>/dev/null || true)" != "$holder" ]]; then
+					ln -s "$(readlink "$stale")" "$lock_file" 2>/dev/null || true
+				fi
+				rm -f "$stale"
+			fi
+			continue
 		fi
 		sleep 0.01
 	done
-	echo "timed out acquiring DHCP DNS state lock $lock_dir" >&2
+	echo "timed out acquiring DHCP DNS state lock $lock_file (held by ${holder:-unknown})" >&2
 	return 1
+}
+
+release_lock() {
+	if [[ "$(readlink "$lock_file" 2>/dev/null || true)" == "$$" ]]; then
+		rm -f "$lock_file"
+	fi
 }
 
 refresh_hosts_file() {
@@ -104,7 +128,7 @@ remove_state_record() {
 	mv "$temp_state" "$state_file"
 }
 
-mkdir -p "$(dirname "$state_file")" "$(dirname "$hosts_file")" "$(dirname "$log_file")" "$(dirname "$lock_dir")"
+mkdir -p "$(dirname "$state_file")" "$(dirname "$hosts_file")" "$(dirname "$log_file")" "$(dirname "$lock_file")"
 touch "$state_file" "$hosts_file" "$log_file"
 
 normalized_mac=$(normalize_mac "$client_mac" || true)

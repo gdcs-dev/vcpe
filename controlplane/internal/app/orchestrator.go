@@ -98,7 +98,13 @@ func runApply(opts Options) (daemon.CommandResponse, error) {
 		return daemon.CommandResponse{}, err
 	}
 	if hasPreviousDesired {
-		_ = yaml.Unmarshal(previousDesiredRaw, &previousDesired)
+		// An undecodable snapshot is treated as no snapshot, and said so:
+		// every wireless network then counts as new, so its credentials are
+		// rewritten and the services using them recreated.
+		if err := yaml.Unmarshal(previousDesiredRaw, &previousDesired); err != nil {
+			fmt.Fprintf(os.Stderr, "warn: previous desired snapshot of %q is unreadable (%v); treating every wireless network as new\n", name, err)
+			previousDesired, hasPreviousDesired = manifest.Document{}, false
+		}
 	}
 	// Guard: disruptive changes (CIDR modifications) are blocked unless the
 	// operator explicitly opts in with --allow-disruptive.
@@ -858,15 +864,8 @@ func teardownComposeLifecycle(ctx context.Context, stateRoot, depName string, se
 		composeFile := generated
 		if _, statErr := os.Stat(generated); errors.Is(statErr, os.ErrNotExist) {
 			if _, envErr := os.Stat(envFile); envErr == nil {
-				for _, candidate := range []string{"bng", "event-sink", "gateway", "webpa", "xb10"} {
-					if svcName != candidate && !strings.HasPrefix(svcName, candidate+"-") {
-						continue
-					}
-					cf := filepath.Join(repoRoot, "services", candidate, "compose.yaml")
-					if _, err := os.Stat(cf); err == nil {
-						composeFile = cf
-						break
-					}
+				if cf := curatedComposeFile(repoRoot, svcName); cf != "" {
+					composeFile = cf
 				}
 			}
 			if composeFile == generated {
@@ -887,6 +886,28 @@ func teardownComposeLifecycle(ctx context.Context, stateRoot, depName string, se
 		}
 	}
 	return errors.Join(teardownErrors...)
+}
+
+// curatedComposeFile finds the checked-in services/<type>/compose.yaml for a
+// service whose rendered compose.yaml is gone, from its name: the type the
+// name equals or starts with ("<type>-..."), the longest such type winning.
+// It returns "" when no curated file matches.
+func curatedComposeFile(repoRoot, svcName string) string {
+	files, err := filepath.Glob(filepath.Join(repoRoot, "services", "*", "compose.yaml"))
+	if err != nil {
+		return ""
+	}
+	best, bestType := "", ""
+	for _, file := range files {
+		serviceType := filepath.Base(filepath.Dir(file))
+		if svcName != serviceType && !strings.HasPrefix(svcName, serviceType+"-") {
+			continue
+		}
+		if len(serviceType) > len(bestType) {
+			best, bestType = file, serviceType
+		}
+	}
+	return best
 }
 
 // resolveRepoRoot walks parent directories from the working directory looking

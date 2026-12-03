@@ -19,8 +19,9 @@ operator endpoints, so before anything is sent:
 
   * privatessid / homessid: every SSID and passphrase is replaced with the lab
     values (--ssid, --home-ssid, --passphrase); security modes are kept.
-  * every MAC address is replaced with a locally administered one derived from
-    it, so the same MAC always maps to the same replacement.
+  * every MAC address is replaced with a locally administered one, keyed with
+    a secret made for the run, so the same MAC maps to the same replacement
+    within a run and the replacement cannot be traced back to the device.
   * a subdoc that still holds a public IPv4 address, a domain name or another
     credential-like field (key, secret, password, psk, token) is refused. The
     hotspot subdoc (GRE endpoints, RADIUS secrets) is refused this way.
@@ -39,9 +40,11 @@ Only for vCPE's development webconfig service; values are never printed.
 
 import argparse
 import hashlib
+import hmac
 import ipaddress
 import json
 import re
+import secrets
 import struct
 import subprocess
 import sys
@@ -172,9 +175,17 @@ def encode_subdoc(content):
 
 # ---------------------------------------------------------------- sanitizing
 
+# A plain hash of a MAC can be reversed by hashing every MAC under the
+# vendor's OUI (2^24 tries), so replacements are keyed with a secret that is
+# new on every run and never stored: the same MAC maps to the same
+# replacement within a run, and nothing links it back to the device.
+MAC_KEY = secrets.token_bytes(32)
+
+
 def fake_mac(mac, sep):
-    """Locally administered unicast MAC derived from the original."""
-    digest = bytearray(hashlib.sha256(mac.lower().replace(":", "").replace("-", "").encode()).digest()[:6])
+    """Locally administered unicast MAC standing in for the original."""
+    canonical = mac.lower().replace(":", "").replace("-", "").encode()
+    digest = bytearray(hmac.new(MAC_KEY, canonical, hashlib.sha256).digest()[:6])
     digest[0] = (digest[0] & 0xFC) | 0x02
     return sep.join(f"{b:02x}" for b in digest) if sep else digest.hex()
 

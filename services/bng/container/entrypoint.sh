@@ -114,7 +114,6 @@ apply_runtime_config() {
         cp /runtime-config/etc/dnsmasq.dhcp.hosts /etc/dnsmasq.dhcp.hosts
     fi
     cp /runtime-config/etc/dnsmasq.dhcp-hosts.map /etc/dnsmasq.dhcp-hosts.map
-    cp /runtime-config/etc/dnsmasq.dhcp-subnets.map /etc/dnsmasq.dhcp-subnets.map
     cp /runtime-config/etc/service-interfaces.env /etc/service-interfaces.env
     cp /runtime-config/etc/ntp.conf /etc/ntp.conf
     cp /runtime-config/etc/ports.conf /etc/apache2/ports.conf

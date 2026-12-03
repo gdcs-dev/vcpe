@@ -20,7 +20,9 @@ package main
 // VCPE_LOGS_KEEP archives, default 20) under VCPE_UPLOADS_DIR (default
 // /var/lib/vcpe-uploads), which, like the stores, starts empty with the
 // container. WEBCONFIG_UPLOAD_TLS_ADDR (default ":9444"; "off" disables it)
-// is the upload listener.
+// is the upload listener. If it cannot start (no server certificate, port
+// taken), POST /vcpe/logs/s3 answers 503 rather than hand out URLs nothing
+// serves.
 
 import (
 	"context"
@@ -62,7 +64,8 @@ type uploads struct {
 	dir           string
 	telemetryKeep int
 	logsKeep      int
-	uploadPort    string
+	uploadAddr    string // listen address of the upload listener
+	uploadPort    string // its port, for the URLs; "" while uploads are off
 
 	mu      sync.Mutex
 	seq     int
@@ -86,7 +89,7 @@ func newUploadsFromEnv() (*uploads, error) {
 		if err != nil {
 			return nil, fmt.Errorf("WEBCONFIG_UPLOAD_TLS_ADDR: %w", err)
 		}
-		u.uploadPort = port
+		u.uploadAddr, u.uploadPort = addr, port
 	}
 	for _, sub := range []string{"telemetry", "logs"} {
 		if err := os.MkdirAll(filepath.Join(u.dir, sub), 0o755); err != nil {
@@ -266,15 +269,21 @@ func (u *uploads) getLog(w http.ResponseWriter, r *http.Request) {
 
 // startUploadTLS serves the one-time upload URLs over HTTPS without client
 // certificates, as an S3 pre-signed URL is: the URL's random key is the
-// credential.
-func (u *uploads) startUploadTLS(ctx context.Context, cert tls.Certificate) {
+// credential. It binds the listener before returning, so a caller learns
+// whether the URLs it hands out will be served. Call it before the main
+// listeners start: it may turn uploads off.
+func (u *uploads) startUploadTLS(ctx context.Context, cert tls.Certificate) error {
 	if u.uploadPort == "" {
-		return
+		return nil
+	}
+	ln, err := net.Listen("tcp", u.uploadAddr)
+	if err != nil {
+		u.disable()
+		return fmt.Errorf("HTTPS upload listener: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(logsUploadPrefix, u.storeLog)
 	srv := &http.Server{
-		Addr:              ":" + u.uploadPort,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}},
@@ -284,20 +293,31 @@ func (u *uploads) startUploadTLS(ctx context.Context, cert tls.Certificate) {
 		_ = srv.Shutdown(context.Background())
 	}()
 	go func() {
-		log.WithField("addr", srv.Addr).Info("serving HTTPS log upload URLs")
-		if err := srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.WithField("addr", ln.Addr().String()).Info("serving HTTPS log upload URLs")
+		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Errorf("HTTPS upload listener: %v", err)
 		}
 	}()
+	return nil
 }
 
-// nextName prefixes a received file's name with its arrival time, so names
-// sort by age and never collide.
+// disable turns log uploads off: POST /vcpe/logs/s3 answers 503. Only call it
+// before the main listeners start.
+func (u *uploads) disable() {
+	if u.uploadPort != "" {
+		log.Warn("log uploads are off: the HTTPS upload listener is not running")
+	}
+	u.uploadPort = ""
+}
+
+// nextName prefixes a received file's name with its arrival time and a
+// sequence number that never wraps (zero-padded to 12 digits), so names sort
+// by age, also within one second, and never collide.
 func (u *uploads) nextName(name string) string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.seq++
-	return fmt.Sprintf("%s-%04d-%s", time.Now().UTC().Format("20060102T150405Z"), u.seq%10000, name)
+	return fmt.Sprintf("%s-%012d-%s", time.Now().UTC().Format("20060102T150405Z"), u.seq, name)
 }
 
 // files lists a directory's files, newest first.

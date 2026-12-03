@@ -54,6 +54,12 @@ rename_interfaces_by_mac() {
         [[ -n "${target_by_mac[$mac]:-}" ]] && continue
         name=${current_by_mac[$mac]}
         if [[ "$name" != "$health_device" ]]; then
+            # Podman may have given eth0 to a declared interface and attached
+            # the health network as eth1; eth0 is not free then, so use
+            # vcpe-health0 rather than fail the rename.
+            if [[ -e "$net_root/$health_device" ]]; then
+                health_device=vcpe-health0
+            fi
             ip link set "$name" name "$health_device"
         fi
         unset 'current_by_mac[$mac]'

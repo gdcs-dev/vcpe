@@ -17,7 +17,7 @@ state_file="$work_dir/dhcp.state"
 hosts_file="$work_dir/dhcp.hosts"
 management_file="$work_dir/management.hosts"
 log_file="$work_dir/dhcp.log"
-lock_dir="$work_dir/dhcp.lock"
+lock_file="$work_dir/dhcp.lock"
 
 cat >"$map_file" <<'EOF'
 02:00:00:00:00:01 gateway gateway-1 gateway-1-wan
@@ -30,7 +30,7 @@ notify() {
 	DHCPD_NOTIFY_STATE_FILE="$state_file" \
 	DHCPD_NOTIFY_HOSTS_FILE="$hosts_file" \
 	DHCPD_NOTIFY_LOG_FILE="$log_file" \
-	DHCPD_NOTIFY_LOCK_DIR="$lock_dir" \
+	DHCPD_NOTIFY_LOCK_FILE="$lock_file" \
 	DHCPD_NOTIFY_SKIP_RELOAD=1 \
 		bash "$subject" "$@"
 }
@@ -87,5 +87,18 @@ wait "$first_pid"
 wait "$second_pid"
 assert_line "$hosts_file" "10.7.200.110 gateway gateway-1 gateway-1-wan"
 assert_line "$hosts_file" "10.7.200.120 xb10 xb10-1 xb10-1-wan"
+
+# A hook killed while holding the lock (no EXIT trap) must not block later
+# events: the next run finds the holder gone and breaks the lock.
+sh -c 'exit 0' &
+dead_pid=$!
+wait "$dead_pid"
+ln -s "$dead_pid" "$lock_file"
+notify commit 10.7.200.130 02:00:00:00:00:02 ignored
+assert_line "$hosts_file" "10.7.200.130 xb10 xb10-1 xb10-1-wan"
+[[ ! -e "$lock_file" && ! -L "$lock_file" ]] || {
+	echo "lock left behind after a run" >&2
+	exit 1
+}
 
 echo "dhcpd-notify tests passed"

@@ -10,6 +10,9 @@ package main
 // and localhost; clients must present a certificate from the same dev CA, as
 // a gateway presents its xPKI certificate to the real XConf.
 //
+// startTLS must run before the main listeners: when it fails, or the upload
+// listener cannot start, log uploads are turned off (uploads.go).
+//
 // Settings (environment): WEBCONFIG_TLS_ADDR (default ":9443"; "off" disables
 // it), WEBCONFIG_TLS_DIR (default /etc/webconfig/tls: ca.crt, server.crt,
 // server.key).
@@ -35,6 +38,8 @@ func startTLS(ctx context.Context, handler http.Handler, up *uploads) error {
 		addr = ":9443"
 	}
 	if addr == "off" {
+		// The upload listener needs the server certificate too.
+		up.disable()
 		return nil
 	}
 	dir := strings.TrimSpace(os.Getenv("WEBCONFIG_TLS_DIR"))
@@ -53,7 +58,9 @@ func startTLS(ctx context.Context, handler http.Handler, up *uploads) error {
 	if err != nil {
 		return fmt.Errorf("TLS server certificate: %w", err)
 	}
-	up.startUploadTLS(ctx, cert)
+	if err := up.startUploadTLS(ctx, cert); err != nil {
+		log.Errorf("%v; log uploads are off", err)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,

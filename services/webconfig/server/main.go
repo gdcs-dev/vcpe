@@ -92,6 +92,8 @@ func main() {
 		_ = server.Shutdown(context.Background())
 	}()
 	if err := startTLS(ctx, mux, up); err != nil {
+		// The upload URLs are on HTTPS too: don't hand out ones nothing serves.
+		up.disable()
 		log.Errorf("HTTPS not started: %v", err)
 	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

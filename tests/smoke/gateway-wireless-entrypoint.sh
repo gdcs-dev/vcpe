@@ -144,6 +144,28 @@ env \
     bash -c 'source "$ENTRYPOINT"; rename_interfaces_by_mac'
 grep -qx 'link set eth0 name vcpe-health0' "$managed_log"
 
+# Podman gave eth0 to a declared interface and the health network is eth1:
+# the health interface cannot take eth0, so it becomes vcpe-health0.
+health_second_root="$work_dir/net-health-second"
+mkdir -p "$health_second_root/eth0" "$health_second_root/eth1"
+printf '%s\n' '02:00:00:00:00:11' >"$health_second_root/eth0/address"
+printf '%s\n' '02:00:00:00:00:99' >"$health_second_root/eth1/address"
+health_second_log="$work_dir/health-second.log"
+env \
+    PATH="$mock_dir:$PATH" \
+    IP_LOG="$health_second_log" \
+    VCPE_SYS_CLASS_NET_ROOT="$health_second_root" \
+    IFACE_WAN_MAC='02:00:00:00:00:11' \
+    IFACE_WAN_DEVICE='wan0' \
+    ENTRYPOINT="$entrypoint" \
+    bash -c 'source "$ENTRYPOINT"; rename_interfaces_by_mac'
+if grep -q 'link set eth1 name eth0' "$health_second_log"; then
+    echo 'health interface renamed onto an eth0 that a declared interface holds' >&2
+    exit 1
+fi
+grep -qx 'link set eth1 name vcpe-health0' "$health_second_log"
+grep -qx 'link set tmp-wan0 name wan0' "$health_second_log"
+
 network_log="$work_dir/network.log"
 env \
     PATH="$mock_dir:$PATH" \

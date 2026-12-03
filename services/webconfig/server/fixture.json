@@ -193,7 +193,7 @@
         "value": {
           "xmspeedboost": {
             "xm_speedboost_rules": [
-              "6a:b7:0e:ab:9c:48"
+              "82:7b:84:b5:b5:81"
             ],
             "absolute": [
               {
@@ -252,135 +252,135 @@
         "value": {
           "DeviceToSteeringProfile": [
             {
-              "mac_addr": "42:a3:0d:bf:c1:df",
+              "mac_addr": "2a:fd:29:ef:c9:a9",
               "prof_id": 8
             },
             {
-              "mac_addr": "ae:b3:80:b6:c9:1a",
+              "mac_addr": "d2:c5:aa:5c:82:a6",
               "prof_id": 8
             },
             {
-              "mac_addr": "3a:4f:c7:3c:9d:aa",
+              "mac_addr": "ca:0b:92:f4:86:07",
               "prof_id": 8
             },
             {
-              "mac_addr": "ee:46:72:6d:45:05",
+              "mac_addr": "ae:88:d1:96:a8:3f",
               "prof_id": 8
             },
             {
-              "mac_addr": "3e:72:20:58:bd:aa",
+              "mac_addr": "ca:0d:73:02:bc:88",
               "prof_id": 14
             },
             {
-              "mac_addr": "6a:f5:43:9f:c9:97",
+              "mac_addr": "16:55:07:c6:33:be",
               "prof_id": 8
             },
             {
-              "mac_addr": "da:a3:31:67:98:13",
+              "mac_addr": "be:f5:a5:50:a6:0b",
               "prof_id": 8
             },
             {
-              "mac_addr": "92:cc:6c:66:aa:93",
+              "mac_addr": "8a:34:15:48:39:15",
               "prof_id": 8
             },
             {
-              "mac_addr": "1e:64:b1:45:04:12",
+              "mac_addr": "42:81:b6:82:d4:29",
               "prof_id": 8
             },
             {
-              "mac_addr": "0a:53:6e:51:a5:f8",
+              "mac_addr": "b2:7b:e9:ab:c8:2c",
               "prof_id": 8
             },
             {
-              "mac_addr": "6a:cf:6a:93:e2:66",
+              "mac_addr": "be:e2:cc:ff:98:75",
               "prof_id": 8
             },
             {
-              "mac_addr": "5e:06:a8:17:4a:39",
+              "mac_addr": "82:31:68:21:2f:63",
               "prof_id": 8
             },
             {
-              "mac_addr": "fa:9a:0b:e6:2b:27",
+              "mac_addr": "02:52:7c:df:c4:a1",
               "prof_id": 8
             },
             {
-              "mac_addr": "16:36:f7:90:56:02",
+              "mac_addr": "06:b9:79:5c:6b:9b",
               "prof_id": 8
             },
             {
-              "mac_addr": "8e:35:7b:92:5e:b5",
+              "mac_addr": "6a:77:6e:14:64:9c",
               "prof_id": 8
             },
             {
-              "mac_addr": "56:77:59:06:a9:4f",
+              "mac_addr": "8a:2a:f8:0b:4e:6d",
               "prof_id": 11
             },
             {
-              "mac_addr": "ba:c5:01:ea:b0:e5",
+              "mac_addr": "8a:24:65:bc:aa:c3",
               "prof_id": 8
             },
             {
-              "mac_addr": "16:a8:61:63:8f:fc",
+              "mac_addr": "06:23:29:2a:a5:eb",
               "prof_id": 8
             },
             {
-              "mac_addr": "e6:ed:b8:4a:46:01",
+              "mac_addr": "7e:fd:33:c4:79:6e",
               "prof_id": 14
             },
             {
-              "mac_addr": "4e:6c:94:c9:4e:08",
+              "mac_addr": "3a:85:89:46:5c:80",
               "prof_id": 8
             },
             {
-              "mac_addr": "32:62:d2:7d:61:39",
+              "mac_addr": "22:f7:2c:56:9a:7f",
               "prof_id": 8
             },
             {
-              "mac_addr": "c2:b6:ad:81:8d:26",
+              "mac_addr": "02:3d:01:29:66:6e",
               "prof_id": 14
             },
             {
-              "mac_addr": "2a:64:3f:be:49:e3",
+              "mac_addr": "12:44:58:8f:7a:58",
               "prof_id": 8
             },
             {
-              "mac_addr": "c2:ab:ac:47:40:ef",
+              "mac_addr": "0e:3d:4a:bd:65:fd",
               "prof_id": 14
             },
             {
-              "mac_addr": "7a:cc:49:5f:8b:bd",
+              "mac_addr": "92:81:cd:d9:c8:db",
               "prof_id": 8
             },
             {
-              "mac_addr": "1e:c9:a8:85:e7:8f",
+              "mac_addr": "de:03:03:64:7f:7c",
               "prof_id": 14
             },
             {
-              "mac_addr": "3a:2a:3c:39:ec:4d",
+              "mac_addr": "9e:e7:b3:de:0e:61",
               "prof_id": 8
             },
             {
-              "mac_addr": "c6:f8:86:e3:9f:c9",
+              "mac_addr": "82:1d:f1:ca:43:4f",
               "prof_id": 8
             },
             {
-              "mac_addr": "2e:54:f2:c8:19:fe",
+              "mac_addr": "9a:1e:21:61:30:74",
               "prof_id": 8
             },
             {
-              "mac_addr": "c6:6d:8f:41:a1:2a",
+              "mac_addr": "02:bd:6e:c7:37:c7",
               "prof_id": 8
             },
             {
-              "mac_addr": "32:ac:b3:de:b4:93",
+              "mac_addr": "26:23:2a:fa:67:a2",
               "prof_id": 8
             },
             {
-              "mac_addr": "82:26:c2:14:07:1d",
+              "mac_addr": "fe:09:94:d5:94:62",
               "prof_id": 8
             },
             {
-              "mac_addr": "d2:11:25:ec:e2:92",
+              "mac_addr": "d6:29:c2:79:93:4f",
               "prof_id": 11
             }
           ]

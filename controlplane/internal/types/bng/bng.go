@@ -178,7 +178,6 @@ func renderBNGInstance(_ context.Context, input render.Input, cfg Config) (rende
 			{Key: "etc/dnsmasq.management.hosts", Content: ""},
 			{Key: "etc/dnsmasq.dhcp.hosts", Content: ""},
 			{Key: "etc/dnsmasq.dhcp-hosts.map", Content: dhcpHostMap},
-			{Key: "etc/dnsmasq.dhcp-subnets.map", Content: renderDnsmasqSubnetsMap(input.Deployment)},
 			{Key: "etc/ntp.conf", Content: bngNTPConf},
 			{Key: "etc/ports.conf", Content: renderPortsConf(ipByRole)},
 			{Key: "etc/network-startup.sh", Content: bngNetworkStartup},
@@ -563,28 +562,6 @@ func renderDnsmasqHosts(input render.Input) string {
 			continue
 		}
 		fmt.Fprintf(&b, "%s %s\n", mgmtIP, firstInstanceAlias(svc))
-	}
-	return b.String()
-}
-
-// renderDnsmasqSubnetsMap maps each access network CIDR to the expected CPE
-// hostname for dnsmasq's subnet-host resolution feature.
-func renderDnsmasqSubnetsMap(dep plan.Deployment) string {
-	var b strings.Builder
-	customer := dep.Labels["customer"]
-	if customer == "" {
-		customer = dep.Name
-	}
-	for _, n := range dep.Networks {
-		if n.IPv4 == nil {
-			continue
-		}
-		switch n.Role {
-		case "wan":
-			fmt.Fprintf(&b, "%s xb10-%s\n", n.IPv4.CIDR, customer)
-		case "cm":
-			fmt.Fprintf(&b, "%s xb10-cm-%s\n", n.IPv4.CIDR, customer)
-		}
 	}
 	return b.String()
 }
