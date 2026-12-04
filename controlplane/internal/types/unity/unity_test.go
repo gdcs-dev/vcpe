@@ -42,6 +42,7 @@ func TestValidateConfig(t *testing.T) {
 		"lan: {ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 1h}",
 		"lan: {dhcpStart: 192.168.1.50, dhcpEnd: 192.168.1.60}",
 		"env: {UNITY_LOG: debug}",
+		"web: {port: 9090}",
 	} {
 		if err := registered.ValidateConfig(node(t, valid)); err != nil {
 			t.Errorf("%s: %v", valid, err)
@@ -62,6 +63,11 @@ func TestValidateConfig(t *testing.T) {
 		"env: {UNITY_PRODUCT: ap}":                                             "UNITY_PRODUCT is set by the unity type",
 		"env: {UNITY_LAN_IPV4: 10.0.0.1/24}":                                   "UNITY_LAN_IPV4 is set by the unity type",
 		"env: {UNITY_ARGS: --log debug}":                                       "UNITY_ARGS is set by the unity type",
+		"env: {UNITY_WEB_PORT: \"9090\"}":                                      "UNITY_WEB_PORT is set by the unity type",
+		"web: {}":                                                              "port 0 must be 1-65535",
+		"web: {port: 70000}":                                                   "port 70000 must be 1-65535",
+		"web: {port: 9878}":                                                    "vcpe-healthd's",
+		"web: {port: 9090, address: any}":                                      "address",
 	} {
 		err := registered.ValidateConfig(node(t, text))
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -135,6 +141,10 @@ func TestValidateService(t *testing.T) {
 		"undeclared bridge": {func(v *manifest.Service, _ *manifest.Spec) { v.Radios[1].VAPs[0].Bridge = "guest" }, "one of the service's bridges"},
 		"open network":      {func(_ *manifest.Service, s *manifest.Spec) { s.WirelessNetworks[0].Security = manifest.WirelessOpen }, "wpa2-personal and wpa3-personal"},
 		"bad radio name":    {func(v *manifest.Service, _ *manifest.Spec) { v.Radios[0].Name = "AP_24" }, "Unity's names"},
+		"web on two replicas": {func(v *manifest.Service, _ *manifest.Spec) {
+			v.Config = node(t, "web: {port: 9090}")
+			v.Replicas = 2
+		}, "set replicas: 1"},
 	} {
 		svc, spec := wifiService()
 		testCase.change(&svc, &spec)
@@ -265,5 +275,54 @@ func TestRenderWithRadios(t *testing.T) {
 		if !strings.Contains(artifacts["compose.yaml"], want) {
 			t.Errorf("compose.yaml lacks volume %q:\n%s", want, artifacts["compose.yaml"])
 		}
+	}
+}
+
+// config.web: unity-web published on the host's loopback at the same port it
+// listens on in the health netns, and the port passed to runtime-init-unity.
+func TestRenderWeb(t *testing.T) {
+	registered := lookup(t)
+	service := plan.Service{
+		Name:     "unity",
+		Type:     unity.TypeName,
+		Replicas: 1,
+		Image:    manifest.Image{Repository: "ghcr.io/gdcs-dev/unity", Tag: "dev"},
+		Config:   node(t, "web: {port: 9090}"),
+		Instances: []plan.Instance{{Index: 0, Interfaces: []plan.Interface{
+			{Role: "wan", Network: "edge-wan", Device: "wan", MAC: "02:00:00:00:00:01", Addressing: "dhcp", DefaultRoute: true},
+		}}},
+	}
+	input := render.Input{
+		Deployment: plan.Deployment{Name: "edge", Networks: []plan.Network{
+			{Role: "wan", Bridge: "edge-wan", IPAMDriver: "none"},
+		}},
+		Service:     service,
+		HealthPorts: map[int]int{0: 47000},
+	}
+	result, err := registered.Renderer().Render(context.Background(), input)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	artifacts := map[string]string{}
+	for _, artifact := range result.Artifacts {
+		artifacts[artifact.Key] = artifact.Content
+	}
+	if !strings.Contains(artifacts["compose.env"], "UNITY_WEB_PORT=9090\n") {
+		t.Errorf("compose.env lacks UNITY_WEB_PORT=9090:\n%s", artifacts["compose.env"])
+	}
+	var compose map[string]any
+	if err := yaml.Unmarshal([]byte(artifacts["compose.yaml"]), &compose); err != nil {
+		t.Fatalf("parse compose.yaml: %v", err)
+	}
+	workload := compose["services"].(map[string]any)["unity-1"].(map[string]any)
+	ports, _ := workload["ports"].([]any)
+	if len(ports) != 2 || ports[0] != "127.0.0.1:9090:9090" || ports[1] != "127.0.0.1:47000:9878" {
+		t.Errorf("ports = %#v, want unity-web's and the health publication", workload["ports"])
+	}
+
+	// Without a health network nothing reaches the health netns.
+	input.HealthPorts = nil
+	if _, err := registered.Renderer().Render(context.Background(), input); err == nil || !strings.Contains(err.Error(), "no health network") {
+		t.Errorf("render without a health port: error = %v", err)
 	}
 }

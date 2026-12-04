@@ -113,9 +113,11 @@ spec:
               vaps:
                 - {slot: 0, network: home, bridge: home}
           # Optional: Unity's home network, in place of 192.168.1.1/24 with the
-          # pool .100-.249.
+          # pool .100-.249; and Unity's browser UI on the host, at
+          # http://localhost:9090 (any free port but 9878).
           # config:
           #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
+          #   web: { port: 9090 }
           dependsOn: [bng]
         # The client joins Unity's SSID on the 5 GHz radio (rf5) and leases from
         # Unity. Change its medium to rf24 or rf6 for the other radios.

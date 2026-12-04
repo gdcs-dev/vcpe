@@ -52,6 +52,10 @@ const BoardHostname = "Filogic-GW"
 // startupContractPath is where the container finds its startup contract.
 const startupContractPath = "/etc/vcpe/startup-contract.json"
 
+// healthdPort is vcpe-healthd's port in the container's health netns, which
+// config.web's unity-web shares.
+const healthdPort = 9878
+
 // Config is the typed configuration for a unity service.
 type Config struct {
 	// Product is the Unity product the container runs. Only "router" (the
@@ -59,6 +63,8 @@ type Config struct {
 	Product string `yaml:"product,omitempty"`
 	// LAN overrides the router product's home network.
 	LAN *LANConfig `yaml:"lan,omitempty"`
+	// Web publishes Unity's browser UI (unity-web) on the host.
+	Web *WebConfig `yaml:"web,omitempty"`
 	// Env adds environment variables to the container.
 	Env map[string]string `yaml:"env,omitempty"`
 }
@@ -72,6 +78,18 @@ type LANConfig struct {
 	DHCPEnd   string `yaml:"dhcpEnd,omitempty"`
 	// LeaseTime is a Unity duration: a whole number of s, m, h or d ("12h").
 	LeaseTime string `yaml:"leaseTime,omitempty"`
+}
+
+// WebConfig publishes unity-web, the image's browser UI, on the host's
+// loopback: http://localhost:<port>. The image's own unity-web serves Unity's
+// home network only (192.168.1.1:8080), which the host cannot reach, so
+// runtime-init-unity runs a second one in the health netns, listening on
+// port, published as 127.0.0.1:<port>:<port>. The same port on both sides
+// keeps unity-web's Host check: it answers localhost:<port>, nothing else.
+type WebConfig struct {
+	// Port is the host port, 1-65535: also unity-web's port in the health
+	// netns, so not vcpe-healthd's 9878.
+	Port int `yaml:"port"`
 }
 
 type serviceType struct{ typeregistry.BaseServiceType }
@@ -153,7 +171,11 @@ func (serviceType) ValidateInterfaces(interfaces []manifest.Interface) error {
 //     further SSID a BSSID of its own, which no client could expect;
 //   - their wireless networks are WPA2 or WPA3 Personal (Unity serves no open
 //     network), and every name is a Unity instance name.
+//   - config.web publishes a fixed host port, so the service has one replica.
 func ValidateService(svc manifest.Service, spec manifest.Spec) error {
+	if cfg, err := decodeConfig(svc.Config); err == nil && cfg.Web != nil && svc.Replicas > 1 {
+		return fmt.Errorf("config.web publishes host port %d, which only one replica can have; set replicas: 1", cfg.Web.Port)
+	}
 	byRole := make(map[string]manifest.Network, len(spec.Networks))
 	for _, network := range spec.Networks {
 		byRole[network.Role] = network
@@ -261,9 +283,17 @@ func decodeConfig(node yaml.Node) (Config, error) {
 			return Config{}, fmt.Errorf("lan: %w", err)
 		}
 	}
+	if web := cfg.Web; web != nil {
+		if web.Port < 1 || web.Port > 65535 {
+			return Config{}, fmt.Errorf("web: port %d must be 1-65535", web.Port)
+		}
+		if web.Port == healthdPort {
+			return Config{}, fmt.Errorf("web: port %d is vcpe-healthd's, which unity-web shares a netns with; pick another", web.Port)
+		}
+	}
 	for key := range cfg.Env {
 		if reservedEnv[key] || strings.HasPrefix(key, "UNITY_LAN_") {
-			return Config{}, fmt.Errorf("env: %s is set by the unity type (product, lan) and its runtime-init; set it there, not in env", key)
+			return Config{}, fmt.Errorf("env: %s is set by the unity type (product, lan, web) and its runtime-init; set it there, not in env", key)
 		}
 	}
 	return cfg, nil
@@ -273,10 +303,11 @@ func decodeConfig(node yaml.Node) (Config, error) {
 // set: a later one in config.env would override them unchecked (the env file's
 // last value wins). UNITY_LOG and others of unity-container-start's stay free.
 var reservedEnv = map[string]bool{
-	"UNITY_PRODUCT": true, // config.product, validated
-	"UNITY_ARGS":    true, // runtime-init-unity's layers and secrets
-	"UNITY_WIFI":    true, // the product's Wi-Fi layer, beside vCPE's radios
-	"UNITY_SECRETS": true, // runtime-init-unity's secrets directory
+	"UNITY_PRODUCT":  true, // config.product, validated
+	"UNITY_ARGS":     true, // runtime-init-unity's layers and secrets
+	"UNITY_WIFI":     true, // the product's Wi-Fi layer, beside vCPE's radios
+	"UNITY_SECRETS":  true, // runtime-init-unity's secrets directory
+	"UNITY_WEB_PORT": true, // config.web, validated
 }
 
 func (lan LANConfig) validate() error {
@@ -351,6 +382,13 @@ func renderInstance(_ context.Context, input render.Input, cfg Config) (render.R
 			env = append(env, "UNITY_LAN_LEASE="+lan.LeaseTime)
 		}
 	}
+	if cfg.Web != nil {
+		// runtime-init-unity runs unity-web in the health netns on this port.
+		if input.HealthPorts[instance.Index] == 0 {
+			return render.Result{}, fmt.Errorf("config.web: service %q has no health network, which unity-web is published through", input.Service.Name)
+		}
+		env = append(env, fmt.Sprintf("UNITY_WEB_PORT=%d", cfg.Web.Port))
+	}
 	if len(instance.Radios) > 0 {
 		// runtime-init-unity waits for the late-attached radios before it
 		// writes Unity's layers.
@@ -360,7 +398,7 @@ func renderInstance(_ context.Context, input render.Input, cfg Config) (render.R
 	return render.Result{
 		Artifacts: []render.Artifact{
 			{Key: "compose.env", Content: strings.Join(env, "\n") + "\n"},
-			{Key: "compose.yaml", Content: renderCompose(input, instance)},
+			{Key: "compose.yaml", Content: renderCompose(input, instance, cfg)},
 		},
 	}, nil
 }
@@ -368,7 +406,7 @@ func renderInstance(_ context.Context, input render.Input, cfg Config) (render.R
 // renderCompose generates the container's compose.yaml: each interface pinned
 // by MAC only (Unity addresses them), privileged (links, nftables, writable
 // network sysctls), and /run memory-backed (unityd's runtime directory).
-func renderCompose(input render.Input, inst plan.Instance) string {
+func renderCompose(input render.Input, inst plan.Instance, cfg Config) string {
 	svc, topNets := servicetemplate.BuildComposeService(input, inst, servicetemplate.MACOnlyAttachment)
 	svc["privileged"] = true
 	svc["cap_add"] = []string{"NET_ADMIN", "NET_RAW"}
@@ -389,11 +427,17 @@ func renderCompose(input render.Input, inst plan.Instance) string {
 	if len(volumes) > 0 {
 		svc["volumes"] = volumes
 	}
-	if ports := append([]string(nil), input.Service.Ports...); len(ports) > 0 {
+	ports := append([]string(nil), input.Service.Ports...)
+	if cfg.Web != nil {
+		// unity-web in the health netns, which the published port reaches
+		// (the health network is the container's only Podman-addressed one).
+		ports = append(ports, fmt.Sprintf("127.0.0.1:%d:%d", cfg.Web.Port, cfg.Web.Port))
+	}
+	if len(ports) > 0 {
 		svc["ports"] = ports
 	}
 	svcNets, _ := svc["networks"].(map[string]any)
-	servicetemplate.AttachHealthPublication(input, inst, input.HealthPorts[inst.Index], 9878, topNets, svcNets, svc)
+	servicetemplate.AttachHealthPublication(input, inst, input.HealthPorts[inst.Index], healthdPort, topNets, svcNets, svc)
 	doc := map[string]any{
 		"services": map[string]any{inst.ComposeServiceName(input.Service.Name): svc},
 		"networks": topNets,

@@ -1,7 +1,8 @@
 // Command runtime-init-unity is the unity service image's entrypoint. Once the
 // startup contract's radios are attached, it writes Unity's vCPE layers, its
 // Wi-Fi secrets, and moves the health network into its own netns with
-// vcpe-healthd (internal/runtimeinit/unityboot); then it hands PID 1 to
+// vcpe-healthd, and unity-web beside it when UNITY_WEB_PORT is set
+// (internal/runtimeinit/unityboot); then it hands PID 1 to
 // systemd, as on the board. unityd.service runs unity-container-start, which
 // takes UNITY_ARGS (the layers and secrets above) from PID 1's environment.
 package main
@@ -21,6 +22,8 @@ import (
 const (
 	healthd = "/usr/local/bin/vcpe-healthd"
 	probe   = "/usr/local/bin/unity-health-probe"
+	// unityWeb is the image's unity-web (meta-unity's unity-web recipe).
+	unityWeb = "/usr/bin/unity-web"
 )
 
 // baseChecks are vcpe-healthd's readiness probes, each a unity-health-probe
@@ -60,6 +63,10 @@ func prepare(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	webPort, err := unityboot.WebPort(os.Getenv("UNITY_WEB_PORT"))
+	if err != nil {
+		return nil, err
+	}
 	for _, port := range unityboot.Ports {
 		if name, ok := plan.PortLinks[port]; ok {
 			fmt.Printf("runtime-init-unity: port %s is %s\n", port, name)
@@ -89,6 +96,19 @@ func prepare(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		fmt.Printf("runtime-init-unity: vcpe-healthd.service written (%s)\n", strings.Join(checks, ", "))
+	}
+	if webPort != 0 {
+		// The published port reaches the health netns only.
+		if plan.Health == "" {
+			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the container has no health network to publish unity-web through")
+		}
+		if _, err := os.Stat(unityWeb); err != nil {
+			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the image has no %s: rebuild localhost/unity-base from meta-unity's unity-container-image with unity-web", unityWeb)
+		}
+		if err := unityboot.WriteUnit(unityboot.HealthdUnitDir, unityboot.WebUnitName, unityboot.WebUnit(unityWeb, webPort)); err != nil {
+			return nil, err
+		}
+		fmt.Printf("runtime-init-unity: %s written (port %d in netns %s)\n", unityboot.WebUnitName, webPort, unityboot.HealthNetns)
 	}
 	if err := unityboot.WriteLayers(unityboot.LayerDir, plan); err != nil {
 		return nil, err

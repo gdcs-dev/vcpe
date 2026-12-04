@@ -292,8 +292,21 @@ before anyone outside the organization can pull it.
   and writes a layer pointing Unity's port at it.
 - **Config:** `product` (only `router`, the default, for now; the image holds
   Unity's other products for later roles), `lan` (`ipv4`, `dhcpStart`,
-  `dhcpEnd`, `leaseTime`: the home network in place of Unity's default) and
-  `env` (e.g. `UNITY_LOG: debug`).
+  `dhcpEnd`, `leaseTime`: the home network in place of Unity's default),
+  `web` (`port`: Unity's browser UI on the host, below) and `env` (e.g.
+  `UNITY_LOG: debug`).
+- **Browser UI:** the image's `unity-web` serves Unity's home network
+  (`http://192.168.1.1:8080`), which only the deployment's clients reach.
+  `config.web: { port: 9090 }` also serves it on the host, at
+  `http://localhost:9090`: `runtime-init-unity` runs a second `unity-web`
+  (`vcpe-unity-web.service`) in the `vcpe-health` netns, beside
+  `vcpe-healthd`, listening on that port, and vCPE publishes it as
+  `127.0.0.1:9090:9090`. Pick any free port but 9878 (`vcpe-healthd`'s); the
+  same port inside keeps `unity-web`'s Host check, which answers only
+  `localhost:<port>` and `127.0.0.1:<port>`. It has no authentication, so it
+  is published on the host's loopback only, and a service with `web` has one
+  replica. The image needs `unity-web` (meta-unity's `unity-container-image`
+  since it was added there).
 - **systemd:** the container runs as the BPI-R4 does: systemd is PID 1 and
   runs `unityd` under `unityd.service`, with bash, busybox's syslog and the
   journal (the units that would act on the Podman machine are masked in the
