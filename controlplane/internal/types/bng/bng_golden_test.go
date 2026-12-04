@@ -154,7 +154,8 @@ func TestBNGGoldenDHCPAndRADVD(t *testing.T) {
 
 // TestBNGServesTime asserts the BNG's NTPsec configuration serves its clients:
 // pool servers when reachable, its own clock in orphan mode when not, and
-// clients may ask for time but not change the server.
+// clients may ask for time but not change the server. It never disciplines
+// the clock: the privileged BNG shares the host's.
 func TestBNGServesTime(t *testing.T) {
 	conf, ok := artifact(renderBNG(t), "etc/ntp.conf")
 	if !ok {
@@ -163,6 +164,7 @@ func TestBNGServesTime(t *testing.T) {
 	for _, frag := range []string{
 		"server 0.pool.ntp.org iburst\n",
 		"tos orphan 10 orphanwait 5\n",
+		"disable ntp kernel\n",
 		"driftfile /var/lib/ntpsec/ntp.drift\n",
 		"restrict default kod nomodify noquery limited\n",
 	} {

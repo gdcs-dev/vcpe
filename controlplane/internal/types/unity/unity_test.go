@@ -59,6 +59,9 @@ func TestValidateConfig(t *testing.T) {
 		"lan: {ipv4: fd00::1/64, dhcpStart: 10.0.0.1, dhcpEnd: 10.0.0.2}":      "must be an IPv4 address",
 		"lan: {dhcpStart: 192.168.1.50, dhcpEnd: 192.168.1.60, leaseTime: 90}": "leaseTime",
 		"lan: {gateway: 10.0.0.1}":                                             "gateway",
+		"env: {UNITY_PRODUCT: ap}":                                             "UNITY_PRODUCT is set by the unity type",
+		"env: {UNITY_LAN_IPV4: 10.0.0.1/24}":                                   "UNITY_LAN_IPV4 is set by the unity type",
+		"env: {UNITY_ARGS: --log debug}":                                       "UNITY_ARGS is set by the unity type",
 	} {
 		err := registered.ValidateConfig(node(t, text))
 		if err == nil || !strings.Contains(err.Error(), want) {

@@ -261,7 +261,22 @@ func decodeConfig(node yaml.Node) (Config, error) {
 			return Config{}, fmt.Errorf("lan: %w", err)
 		}
 	}
+	for key := range cfg.Env {
+		if reservedEnv[key] || strings.HasPrefix(key, "UNITY_LAN_") {
+			return Config{}, fmt.Errorf("env: %s is set by the unity type (product, lan) and its runtime-init; set it there, not in env", key)
+		}
+	}
 	return cfg, nil
+}
+
+// reservedEnv are the container variables the unity type and runtime-init-unity
+// set: a later one in config.env would override them unchecked (the env file's
+// last value wins). UNITY_LOG and others of unity-container-start's stay free.
+var reservedEnv = map[string]bool{
+	"UNITY_PRODUCT": true, // config.product, validated
+	"UNITY_ARGS":    true, // runtime-init-unity's layers and secrets
+	"UNITY_WIFI":    true, // the product's Wi-Fi layer, beside vCPE's radios
+	"UNITY_SECRETS": true, // runtime-init-unity's secrets directory
 }
 
 func (lan LANConfig) validate() error {

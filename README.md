@@ -140,7 +140,7 @@ before apply.
 | `webconfig` | Development-only WebConfig server for Gateway's bundled `webcfg` client |
 | `event-sink` | XMiDT webhook consumer; logs matching WRP events as structured JSON |
 | `xb10` | XB10 CPE simulator |
-| `unity` | Unity home router (`unityd`) as a gateway; a locally built image (§ Unity Gateway) |
+| `unity` | Unity home router (`unityd`) as a gateway, on a locally imported base (§ Unity Gateway) |
 | `oktopus` | Oktopus USP controller |
 | `generic-container` | Arbitrary container with configurable command |
 
@@ -253,8 +253,18 @@ vcpe up --manifest manifests/dev/unity.yaml
 
 `vcpe up` builds `ghcr.io/gdcs-dev/unity:dev` from `services/unity` when it is
 missing; remove that image to rebuild it after the base or `services/unity`
-changes. It is only in the dev manifest; in a release manifest, `vcpe stamp`
-and `vcpe release` would build and push it as they do the others.
+changes. `manifests/unity.yaml` is the same deployment with every image pulled
+(`always-pull`, which pulls even when the image is already local), as
+`manifests/xb10.yaml` is the XB10's: it needs no base, once the image is
+published.
+
+The image is released like the others: `vcpe stamp` pins its tag, and
+`vcpe release` (or `vcpe push`) builds and pushes it. As with the XB10, the
+base must be in the image store of the backend that builds it: it is imported
+into Podman, so release with `--backend podman` (the default, docker, has no
+`localhost/unity-base`). The image holds Unity's binaries, whose recipe is
+`LICENSE = "CLOSED"`: check the `ghcr.io/gdcs-dev/unity` package's visibility
+before anyone outside the organization can pull it.
 
 - **Interfaces:** each interface's `device` names the Unity port it is: one
   `wan` (DHCP, `defaultRoute`) and up to three of `lan1` to `lan3`. Every

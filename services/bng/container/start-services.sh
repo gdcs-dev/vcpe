@@ -14,8 +14,9 @@ apachectl start
 mosquitto -d
 # NTPsec: its user is ntpsec (there is no ntp user, so -u ntp:ntp failed and
 # ntpd never ran), and its default configuration is /etc/ntpsec/ntp.conf, not
-# the rendered /etc/ntp.conf.
-ntpd -g -u ntpsec:ntpsec -c /etc/ntp.conf || true
+# the rendered /etc/ntp.conf. That configuration serves time and never sets
+# the clock, which is the host's (disable ntp kernel), so there is no -g.
+ntpd -u ntpsec:ntpsec -c /etc/ntp.conf || true
 dhcpd -4 -cf /etc/dhcp/dhcpd.conf ${DHCP4_INTERFACES} || true
 dhcpd -6 -cf /etc/dhcp/dhcpd6.conf ${DHCP6_INTERFACES} || true
 radvd -C /etc/radvd.conf -m logfile -l syslog || true

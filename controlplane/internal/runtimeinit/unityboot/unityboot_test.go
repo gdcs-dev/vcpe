@@ -2,6 +2,7 @@ package unityboot
 
 import (
 	"context"
+	toml "github.com/pelletier/go-toml/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -350,5 +351,69 @@ func TestHealthdUnit(t *testing.T) {
 	// Written again (a container restart keeps /run only if it is not tmpfs): no error.
 	if err := WriteHealthdUnit(dir, unit); err != nil {
 		t.Errorf("rewrite: %v", err)
+	}
+}
+
+// A radio's name may hold "vap" (its key then holds _VAP_): it is still one of
+// Unity's radios, and its VAP keys are not taken for radios.
+func TestRadiosNamedVAP(t *testing.T) {
+	env, _ := radioEnv(t)
+	for key, value := range env {
+		if strings.HasPrefix(key, "RADIO_AP5_") {
+			delete(env, key)
+			env["RADIO_AP_VAP_"+strings.TrimPrefix(key, "RADIO_AP5_")] = value
+		}
+	}
+	radios, err := env.Radios()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, radio := range radios {
+		names = append(names, radio.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"ap-vap", "ap24"}) {
+		t.Errorf("radios = %v, want [ap-vap ap24]", names)
+	}
+}
+
+func TestTomlString(t *testing.T) {
+	for in, want := range map[string]string{
+		"Unity":     `"Unity"`,
+		`say "hi"`:  `"say \"hi\""`,
+		`a\b`:       `"a\\b"`,
+		"tab\there": `"tab\there"`,
+		"bell\x07":  `"bell\u0007"`,
+		"del\x7f":   `"del\u007F"`,
+		"café ☕":    `"café ☕"`,
+	} {
+		if got := tomlString(in); got != want {
+			t.Errorf("tomlString(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// Every generated layer parses as TOML, whatever the SSID holds, and keeps it.
+func TestLayersAreTOML(t *testing.T) {
+	env, _ := radioEnv(t)
+	ssid := "a \"b\" \\ c\td\x01e"
+	env["RADIO_AP24_VAP_0_SSID"], env["RADIO_AP5_VAP_0_SSID"] = ssid, ssid
+	env["UNITY_LAN_IPV4"] = "192.168.10.1/24"
+	env["UNITY_LAN_DHCP_POOL"] = "192.168.10.100-192.168.10.199"
+	plan, err := MakePlan(env, testLinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, layer := range map[string]string{"board": plan.BoardLayer, "lan": plan.LANLayer, "wifi": plan.WifiLayer} {
+		var parsed map[string]any
+		if err := toml.Unmarshal([]byte(layer), &parsed); err != nil {
+			t.Fatalf("%s layer is not TOML: %v\n%s", name, err, layer)
+		}
+		if name == "wifi" {
+			got := parsed["wifi"].(map[string]any)["ssid"].(map[string]any)["home"].(map[string]any)["name"]
+			if got != ssid {
+				t.Errorf("SSID round-trips as %q, want %q", got, ssid)
+			}
+		}
 	}
 }
