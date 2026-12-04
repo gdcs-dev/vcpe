@@ -9,8 +9,7 @@ import (
 )
 
 // IsLocalImage reports whether repository names an image that exists only in
-// the local Podman store (localhost/...), built from a base image imported
-// there, such as the unity service's: it is never pulled or published.
+// the local Podman store (localhost/...): it is never pulled or published.
 func IsLocalImage(repository string) bool {
 	return strings.HasPrefix(repository, "localhost/")
 }

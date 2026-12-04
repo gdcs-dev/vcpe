@@ -27,10 +27,10 @@ spec:
       image:
         repository: docker.io/library/alpine
         tag: "3.19"
-    - name: unity
-      type: unity
+    - name: local
+      type: generic-container
       image:
-        repository: localhost/unity
+        repository: localhost/example
         tag: dev
         pullPolicy: build-if-missing
         buildContext: services/unity
@@ -69,7 +69,7 @@ spec:
 	// A local-only image (localhost/...) keeps its tag and pull policy, even
 	// with a buildContext: it is never published.
 	if !strings.Contains(s, "tag: dev") || !strings.Contains(s, "pullPolicy: build-if-missing") {
-		t.Errorf("expected the localhost/unity image to keep tag dev and build-if-missing:\n%s", s)
+		t.Errorf("expected the localhost/example image to keep tag dev and build-if-missing:\n%s", s)
 	}
 
 	// The leading comment must be preserved.

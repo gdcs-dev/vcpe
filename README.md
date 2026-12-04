@@ -240,9 +240,10 @@ Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
 (`ntp-servers`, option 42). A client joins the SSID on the 5 GHz radio (its
 `medium` picks the radio); a wired one may join any lan port.
 
-The image is built locally and never published. Its base is meta-unity's
-`unity-container-image`, built in the `builder-20.04` container and imported
-into Podman as `localhost/unity-base:latest`:
+The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
+`services/unity`. Its base, like the XB10's (`localhost/xb10-dev`), is local:
+meta-unity's `unity-container-image`, built in the `builder-20.04` container
+and imported into Podman as `localhost/unity-base:latest`:
 
 ```bash
 podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/bpi && source openembedded-core/oe-init-build-env build-bananapi4-rdk-broadband >/dev/null && bitbake unity-container-image'
@@ -250,9 +251,10 @@ podman exec builder-20.04 cat /home/stepherg/projects/bpi/meta-unity/scripts/pod
 vcpe up --manifest manifests/dev/unity.yaml
 ```
 
-`vcpe up` builds `localhost/unity:dev` from `services/unity` when it is
+`vcpe up` builds `ghcr.io/gdcs-dev/unity:dev` from `services/unity` when it is
 missing; remove that image to rebuild it after the base or `services/unity`
-changes. `vcpe stamp` and `vcpe release` leave `localhost/` images alone.
+changes. It is only in the dev manifest; in a release manifest, `vcpe stamp`
+and `vcpe release` would build and push it as they do the others.
 
 - **Interfaces:** each interface's `device` names the Unity port it is: one
   `wan` (DHCP, `defaultRoute`) and up to three of `lan1` to `lan3`. Every

@@ -105,9 +105,11 @@ func (serviceType) Description() string {
 	return "Unity home router (unityd) as a gateway"
 }
 
-// DefaultImage is empty: the image is built locally from meta-unity's
-// unity-container-image and is not published.
-func (serviceType) DefaultImage() string { return "" }
+// DefaultImage is the unity image's repository, as the other types' are:
+// built from services/unity on localhost/unity-base (meta-unity's
+// unity-container-image, imported into Podman), as xb10's is on
+// localhost/xb10-dev.
+func (serviceType) DefaultImage() string { return "ghcr.io/gdcs-dev/unity" }
 
 // ValidateInterfaces requires each interface's device to name a Unity port:
 // exactly one wan, taking its address by DHCP (Unity has no static

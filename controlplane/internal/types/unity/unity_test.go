@@ -148,7 +148,7 @@ func TestRender(t *testing.T) {
 		Name:     "unity",
 		Type:     unity.TypeName,
 		Replicas: 1,
-		Image:    manifest.Image{Repository: "localhost/unity", Tag: "dev"},
+		Image:    manifest.Image{Repository: "ghcr.io/gdcs-dev/unity", Tag: "dev"},
 		Config:   node(t, "lan: {ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 1h}\nenv: {UNITY_LOG: debug}\n"),
 		Instances: []plan.Instance{{Index: 0, Interfaces: []plan.Interface{
 			{Role: "wan", Network: "edge-wan", Device: "wan", MAC: "02:00:00:00:00:01", Addressing: "dhcp", DefaultRoute: true},
@@ -231,7 +231,7 @@ func TestRenderWithRadios(t *testing.T) {
 	service := plan.Service{
 		Name:  "unity",
 		Type:  unity.TypeName,
-		Image: manifest.Image{Repository: "localhost/unity", Tag: "dev"},
+		Image: manifest.Image{Repository: "ghcr.io/gdcs-dev/unity", Tag: "dev"},
 		Instances: []plan.Instance{{Index: 0,
 			Interfaces: []plan.Interface{{Role: "wan", Network: "edge-wan", Device: "wan", MAC: "02:00:00:00:00:01", Addressing: "dhcp"}},
 			Radios:     []plan.Radio{{Name: "ap24", Medium: "rf24", Device: "wlan0", Mode: manifest.RadioModeAP}},
