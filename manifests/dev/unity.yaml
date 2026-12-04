@@ -45,7 +45,12 @@ spec:
   # The router product's SSID, as on the board: wpa3-personal is Unity's
   # wpa3-transition (WPA3 with WPA2 beside it), WPA3 alone on 6 GHz.
   wirelessNetworks:
-    - { name: home, ssid: Unity, security: wpa3-personal, passphraseSecretRef: unity-wifi }
+    - {
+        name: home,
+        ssid: Unity,
+        security: wpa3-personal,
+        passphraseSecretRef: unity-wifi,
+      }
   secrets:
     - name: unity-wifi
       provider: literal
@@ -61,7 +66,13 @@ spec:
         buildContext: services/bng
       interfaces:
         - { role: mgmt, device: mgmt0 }
-        - { role: wan, device: wan0, defaultRoute: true, ipv4: 10.7.220.1, addressing: static }
+        - {
+            role: wan,
+            device: wan0,
+            defaultRoute: true,
+            ipv4: 10.7.220.1,
+            addressing: static,
+          }
       config:
         access:
           - role: wan
@@ -120,9 +131,9 @@ spec:
       # Optional: Unity's home network, in place of 192.168.1.1/24 with the
       # pool .100-.249; and Unity's browser UI on the host, at
       # http://localhost:9090 (any free port but 9878).
-      # config:
-      #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
-      #   web: { port: 9090 }
+      config:
+        web: { port: 9090 }
+      #  lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
       dependsOn: [bng]
     # The client joins Unity's SSID on the 5 GHz radio (rf5) and leases from
     # Unity. Change its medium to rf24 or rf6 for the other radios.
@@ -135,7 +146,15 @@ spec:
         pullPolicy: build-if-missing
         buildContext: services/client
       radios:
-        - { name: wifi, medium: rf5, network: home, device: wlan0, mode: station, addressing: dhcp, defaultRoute: true }
+        - {
+            name: wifi,
+            medium: rf5,
+            network: home,
+            device: wlan0,
+            mode: station,
+            addressing: dhcp,
+            defaultRoute: true,
+          }
       config:
         command: ["/usr/local/bin/client"]
       dependsOn: [unity]
