@@ -325,3 +325,30 @@ func TestReadLinksWireless(t *testing.T) {
 		t.Errorf("links = %+v, want only wlan0 wireless", links)
 	}
 }
+
+func TestHealthdUnit(t *testing.T) {
+	unit := HealthdUnit("/usr/local/bin/vcpe-healthd", "/usr/local/bin/unity-health-probe", []string{"unityd", "wifi"})
+	for _, want := range []string{
+		"NetworkNamespacePath=/run/netns/vcpe-health\n",
+		`ExecStart=/usr/local/bin/vcpe-healthd "--probe=unityd=/usr/local/bin/unity-health-probe unityd" "--probe=wifi=/usr/local/bin/unity-health-probe wifi"` + "\n",
+		"Restart=always\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
+	}
+	dir := t.TempDir()
+	if err := WriteHealthdUnit(dir, unit); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "vcpe-healthd.service")); string(got) != unit {
+		t.Errorf("unit file = %q", got)
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "multi-user.target.wants", "vcpe-healthd.service")); err != nil || target != "../vcpe-healthd.service" {
+		t.Errorf("wants link = %q, %v", target, err)
+	}
+	// Written again (a container restart keeps /run only if it is not tmpfs): no error.
+	if err := WriteHealthdUnit(dir, unit); err != nil {
+		t.Errorf("rewrite: %v", err)
+	}
+}

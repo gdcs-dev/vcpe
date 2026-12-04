@@ -195,6 +195,9 @@ func TestRender(t *testing.T) {
 	if tmpfs, _ := workload["tmpfs"].([]any); len(tmpfs) != 1 || tmpfs[0] != "/run" {
 		t.Errorf("tmpfs = %#v, want [/run]", workload["tmpfs"])
 	}
+	if workload["tty"] != true {
+		t.Errorf("tty = %#v, want true: systemd's console is the container's log", workload["tty"])
+	}
 	if ports, _ := workload["ports"].([]any); len(ports) != 1 || ports[0] != "127.0.0.1:47000:9878" {
 		t.Errorf("ports = %#v, want the health publication", workload["ports"])
 	}

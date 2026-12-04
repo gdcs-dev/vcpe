@@ -5,8 +5,10 @@
 #   runtime-init-unity   the entrypoint: Unity's port layer (each port on the
 #                        interface Podman made, found by MAC; nothing is
 #                        renamed), the manifest's lan override, the health
-#                        network in netns vcpe-health with vcpe-healthd; then
-#                        unity-container-start
+#                        network in netns vcpe-health with vcpe-healthd, the
+#                        Wi-Fi layer and secrets once vCPE's radios are
+#                        attached; then systemd, as on the board, whose
+#                        unityd.service takes those layers (UNITY_ARGS)
 #   vcpe-healthd         the health endpoint (:9878 in netns vcpe-health),
 #                        with unity-health-probe asking unityd over its socket
 ARG BASE_IMAGE=localhost/unity-base:latest
@@ -21,7 +23,8 @@ COPY container/health-probe.sh /usr/local/bin/unity-health-probe
 RUN chmod 0755 /usr/local/bin/runtime-init-unity /usr/local/bin/vcpe-healthd /usr/local/bin/unity-health-probe
 
 # The product (only the router for now) comes from the manifest's config as
-# UNITY_PRODUCT; runtime-init-unity runs unity-container-start itself.
+# UNITY_PRODUCT; runtime-init-unity runs /sbin/init itself. The base image's
+# STOPSIGNAL (SIGRTMIN+3, systemd's clean stop) carries over.
 ENTRYPOINT ["/usr/local/bin/runtime-init-unity"]
 CMD []
 # vcpe-healthd serves in netns vcpe-health, out of Unity's firewall.

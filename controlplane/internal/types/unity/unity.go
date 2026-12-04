@@ -349,6 +349,10 @@ func renderCompose(input render.Input, inst plan.Instance) string {
 	svc["privileged"] = true
 	svc["cap_add"] = []string{"NET_ADMIN", "NET_RAW"}
 	svc["tmpfs"] = []string{"/run"}
+	// systemd is PID 1, as on the board: with a terminal it has a console
+	// (/dev/console), its boot and unityd's output (unityd.service's console
+	// output) reach the container's log, as the board's serial console does.
+	svc["tty"] = true
 	volumes := append([]string(nil), input.Service.Volumes...)
 	if len(inst.Radios) > 0 {
 		// The startup contract names the radios to wait for, and the wireless

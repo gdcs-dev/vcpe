@@ -2,7 +2,8 @@
 // startup contract's radios are attached, it writes Unity's vCPE layers, its
 // Wi-Fi secrets, and moves the health network into its own netns with
 // vcpe-healthd (internal/runtimeinit/unityboot); then it hands PID 1 to
-// unity-container-start, which runs unityd with those layers.
+// systemd, as on the board. unityd.service runs unity-container-start, which
+// takes UNITY_ARGS (the layers and secrets above) from PID 1's environment.
 package main
 
 import (
@@ -30,7 +31,7 @@ func main() {
 	ctx := context.Background()
 	err := servicecmd.Run(ctx, servicecmd.Config{
 		Service:     "unity",
-		DefaultExec: []string{"/usr/sbin/unity-container-start", "--layers", unityboot.LayerDir},
+		DefaultExec: []string{"/sbin/init"},
 		// After the startup contract's radios are attached: the Wi-Fi layer
 		// and the board's radios are written from them.
 		RunCommand: func(ctx context.Context, argv []string) error {
@@ -38,7 +39,8 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return execCommand(append(argv, extra...))
+			args := append([]string{"--layers", unityboot.LayerDir}, extra...)
+			return execCommand(argv, "UNITY_ARGS="+strings.Join(args, " "))
 		},
 	}, os.Args[1:])
 	if err != nil {
@@ -48,7 +50,7 @@ func main() {
 }
 
 // prepare writes Unity's layers and secrets and starts the health endpoint.
-// It returns the further arguments for unity-container-start.
+// It returns the further arguments for unityd besides the layers.
 func prepare(ctx context.Context) ([]string, error) {
 	links, err := unityboot.ReadLinks("/sys/class/net")
 	if err != nil {
@@ -80,9 +82,13 @@ func prepare(ctx context.Context) ([]string, error) {
 		if len(plan.Radios) > 0 {
 			checks = append(append([]string(nil), baseChecks...), "wifi")
 		}
-		if err := startHealthd(checks); err != nil {
+		// vcpe-healthd runs under systemd, as everything on the board does:
+		// a process started here would not outlive the hand-over to systemd
+		// (it releases the console, and the hangup ends the session).
+		if err := unityboot.WriteHealthdUnit(unityboot.HealthdUnitDir, unityboot.HealthdUnit(healthd, probe, checks)); err != nil {
 			return nil, err
 		}
+		fmt.Printf("runtime-init-unity: vcpe-healthd.service written (%s)\n", strings.Join(checks, ", "))
 	}
 	if err := unityboot.WriteLayers(unityboot.LayerDir, plan); err != nil {
 		return nil, err
@@ -96,32 +102,13 @@ func prepare(ctx context.Context) ([]string, error) {
 	return []string{"--secrets", unityboot.SecretsDir}, nil
 }
 
-// startHealthd starts vcpe-healthd in the health netns. It is not waited
-// for: it outlives this process, which becomes unityd by exec.
-func startHealthd(checks []string) error {
-	if err := os.MkdirAll("/run/unity", 0o755); err != nil {
-		return err
-	}
-	args := []string{"netns", "exec", unityboot.HealthNetns, healthd}
-	for _, check := range checks {
-		args = append(args, fmt.Sprintf("--probe=%s=%s %s", check, probe, check))
-	}
-	cmd := exec.Command("ip", args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start vcpe-healthd: %w", err)
-	}
-	fmt.Printf("runtime-init-unity: vcpe-healthd started (%s)\n", strings.Join(checks, ", "))
-	return nil
-}
-
 // execCommand replaces this process (PID 1) with argv.
-func execCommand(argv []string) error {
+func execCommand(argv []string, env ...string) error {
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return fmt.Errorf("exec %s: %w", argv[0], err)
 	}
-	if err := syscall.Exec(path, argv, os.Environ()); err != nil {
+	if err := syscall.Exec(path, argv, append(os.Environ(), env...)); err != nil {
 		return fmt.Errorf("exec %s: %w", strings.Join(argv, " "), err)
 	}
 	return nil

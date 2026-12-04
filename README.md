@@ -263,10 +263,19 @@ changes. `vcpe stamp` and `vcpe release` leave `localhost/` images alone.
   Unity's other products for later roles), `lan` (`ipv4`, `dhcpStart`,
   `dhcpEnd`, `leaseTime`: the home network in place of Unity's default) and
   `env` (e.g. `UNITY_LOG: debug`).
+- **systemd:** the container runs as the BPI-R4 does: systemd is PID 1 and
+  runs `unityd` under `unityd.service`, with bash, busybox's syslog and the
+  journal (the units that would act on the Podman machine are masked in the
+  image). `runtime-init-unity` prepares the container, then hands PID 1 to
+  `/sbin/init`; `unityd.service` takes vCPE's layers and secrets from
+  `UNITY_ARGS`. The container has a terminal, so `podman logs` is systemd's
+  console, boot and `unityd`'s output, as the board's serial console is.
+  `podman exec -it unity-unity-1 bash`, `systemctl status unityd`,
+  `journalctl -u unityd`.
 - **Health:** Unity's firewall drops input on interfaces it does not manage,
   so the health network is given to a network namespace of its own,
   `vcpe-health` (an ipvlan of the health interface), where `vcpe-healthd`
-  serves. Its checks ask `unityd` over its socket: `unityd`, `config` (no
+  serves as `vcpe-healthd.service` (`NetworkNamespacePath=`). Its checks ask `unityd` over its socket: `unityd`, `config` (no
   configuration signal raised, such as a rejected layer), `upstream` (the wan
   holds a lease), `home`, and `wifi` (every BSS up) with radios. Inside the
   container, `unity --socket /run/unity/api.sock get model.upstream wan` shows
