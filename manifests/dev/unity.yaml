@@ -1,0 +1,87 @@
+apiVersion: vcpe.dev/v1
+kind: Deployment
+metadata:
+  name: unity
+  labels:
+    environment: development
+  annotations:
+    description: >-
+      Unity's home router (unityd) as the gateway: its wan leases from the BNG,
+      and a client on its lan leases from Unity and reaches the BNG through it.
+      Needs the local image base, localhost/unity-base:latest (README, "Unity").
+spec:
+  networks:
+    - role: mgmt
+      ipv4:
+        cidr: 10.10.40.0/24
+        gateway: 10.10.40.1
+        pool: { start: 10.10.40.10, end: 10.10.40.250 }
+    - role: wan
+      nat: true
+      firewall: true
+      ipamDriver: none
+      ipv4:
+        cidr: 10.7.220.0/24
+        gateway: 10.7.220.1
+        pool: { start: 10.7.220.10, end: 10.7.220.250 }
+    # Unity's lan port: Unity bridges it and serves its DHCP and DNS.
+    - role: lan-p1
+      ipamDriver: none
+  services:
+    - name: bng
+      type: bng
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/bng
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/bng
+      interfaces:
+        - { role: mgmt, device: mgmt0 }
+        - { role: wan, device: wan0, defaultRoute: true, ipv4: 10.7.220.1, addressing: static }
+      config:
+        access:
+          - role: wan
+            dhcp4:
+              subnet: 10.7.220.0/24
+              ranges:
+                - { start: 10.7.220.100, end: 10.7.220.200 }
+              options:
+                routers: 10.7.220.1
+              leaseSeconds: 3600
+    # Unity: each interface's device names the Unity port it is (wan, lan1 to
+    # lan3). The image is built locally on localhost/unity-base and is never
+    # pulled or published.
+    - name: unity
+      type: unity
+      replicas: 1
+      image:
+        repository: localhost/unity
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/unity
+        platforms: [linux/arm64]
+      interfaces:
+        - { role: wan, device: wan, defaultRoute: true }
+        - { role: lan-p1, device: lan1 }
+      # Optional: Unity's home network, in place of 192.168.1.1/24 with the
+      # pool .100-.249.
+      # config:
+      #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
+      dependsOn: [bng]
+    - name: client
+      type: generic-container
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/client
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/client
+      interfaces:
+        - role: lan-p1
+          defaultRoute: true
+      config:
+        env:
+          VCPE_INIT_NAMESERVER_FROM_ROUTE: "1"
+        command: ["/usr/local/bin/client"]
+      dependsOn: [unity]

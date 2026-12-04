@@ -18,7 +18,7 @@ func TestRuntimeInitServicesExcludeRemovedType(t *testing.T) {
 	if runtimeInitServices["routerd"] {
 		t.Fatal("removed routerd service remains in the image-staging list")
 	}
-	for _, service := range []string{"bng", "event-sink", "gateway", "oktopus", "webconfig", "webpa", "xb10", "client"} {
+	for _, service := range []string{"bng", "event-sink", "gateway", "oktopus", "webconfig", "webpa", "xb10", "client", "unity"} {
 		if !runtimeInitServices[service] {
 			t.Errorf("missing runtime-init staging for %q", service)
 		}

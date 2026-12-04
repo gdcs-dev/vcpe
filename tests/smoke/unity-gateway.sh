@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Live proof of the unity gateway (manifests/dev/unity.yaml, as deployment
+# unity-smoke, on subnets of its own): Unity leases its wan from the
+# BNG, a client on its lan leases from Unity and reaches the BNG through it, and
+# Unity's health endpoint (served from netns vcpe-health) reports healthy.
+# Opt-in: it brings up and tears down a real deployment, in vcpe's own state
+# root, so its health port is reserved beside any running deployment's. Needs
+# localhost/unity-base:latest (README, "Unity Gateway").
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+if [[ "${VCPE_RUN_UNITY_SMOKE:-0}" != 1 ]]; then
+    echo 'unity gateway smoke: SKIP (set VCPE_RUN_UNITY_SMOKE=1 to run the live proof)'
+    exit 0
+fi
+command -v podman >/dev/null || { echo 'podman is required' >&2; exit 1; }
+podman image exists localhost/unity-base:latest || {
+    echo 'localhost/unity-base:latest is required: import it with meta-unity/scripts/podman-import.sh (README, "Unity Gateway")' >&2
+    exit 1
+}
+
+name=unity-smoke
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/vcpe-unity-smoke.XXXXXX")
+manifest=$work_dir/$name.yaml
+vcpe_bin=${VCPE_BIN:-$work_dir/vcpe}
+started=false
+
+cleanup() {
+    local status=$?
+    if [[ "$started" == true ]] && ! "$vcpe_bin" down --name "$name" --force >/dev/null; then
+        echo "unity gateway smoke: teardown of $name failed; remove it with: vcpe down --name $name --force" >&2
+        exit 1
+    fi
+    rm -rf -- "$work_dir"
+    exit "$status"
+}
+trap cleanup EXIT
+
+if [[ -z "${VCPE_BIN:-}" ]]; then
+    (cd "$repo_root/controlplane" && go build -o "$vcpe_bin" ./cmd/vcpe)
+fi
+
+# The dev manifest under another name, on subnets of its own, so a running
+# unity deployment is left alone.
+sed -e "s/^  name: unity\$/  name: $name/" \
+    -e 's/10\.10\.40\./10.10.41./g' -e 's/10\.7\.220\./10.7.221./g' \
+    "$repo_root/manifests/dev/unity.yaml" >"$manifest"
+grep -q "name: $name" "$manifest" || { echo 'could not rename the deployment' >&2; exit 1; }
+
+cd "$repo_root"
+started=true
+"$vcpe_bin" up --manifest "$manifest"
+
+unity=$name-unity-1
+client=$name-client-1
+wait_for() {
+    local what=$1
+    shift
+    for _ in $(seq 1 45); do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    echo "unity gateway smoke: timed out waiting for $what" >&2
+    return 1
+}
+
+wait_for "Unity's wan lease" podman exec "$unity" /usr/local/bin/unity-health-probe upstream
+wait_for "the client's lease from Unity" sh -c "podman exec $client ip -4 -o addr show eth0 | grep -q 'inet 192\\.168\\.1\\.'"
+podman exec "$client" ping -c 2 -W 2 10.7.221.1 >/dev/null || {
+    echo 'unity gateway smoke: the client cannot reach the BNG through Unity' >&2
+    exit 1
+}
+wait_for 'unity healthy in vcpe status' sh -c "'$vcpe_bin' status --name $name | grep -q 'health unity/0: healthy'"
+
+# Nothing was renamed: Podman's names are what Unity's ports match.
+podman exec "$unity" cat /run/vcpe/unity-layers/020-board-vcpe.toml | grep -q 'port.wan.match = { ifname = "eth'
+echo 'unity gateway smoke: ok'

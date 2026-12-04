@@ -11,6 +11,7 @@ import (
 	"github.com/gdcs-dev/vcpe/controlplane/internal/manifest"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/typeregistry"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/gateway"
+	"github.com/gdcs-dev/vcpe/controlplane/internal/types/unity"
 )
 
 // Preflight performs all pre-mutation validation: the structural manifest rules
@@ -45,6 +46,11 @@ func Preflight(doc manifest.Document) error {
 		if svc.Type == "gateway" {
 			if err := gateway.ValidateMeshLAN(svc); err != nil {
 				return fmt.Errorf("service %q config: %w", svc.Name, err)
+			}
+		}
+		if svc.Type == unity.TypeName {
+			if err := unity.ValidateNetworks(svc, doc.Spec.Networks); err != nil {
+				return fmt.Errorf("service %q interfaces: %w", svc.Name, err)
 			}
 		}
 

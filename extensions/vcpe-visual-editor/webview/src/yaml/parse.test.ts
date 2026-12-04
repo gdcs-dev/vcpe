@@ -87,6 +87,15 @@ describe('parse', () => {
     expect(validateWireless(result.model)).toContain('6 GHz requires WPA3');
   });
 
+  it('parses the unity gateway manifest, its devices naming Unity ports', () => {
+    const yaml = readFileSync(resolve(__dirname, '../../../../../manifests/dev/unity.yaml'), 'utf8');
+    const result = parse(yaml);
+    if ('error' in result) throw new Error(result.error);
+    const unity = result.model.spec.services.find(service => service.type === 'unity');
+    expect(unity?.interfaces?.map(iface => `${iface.role}:${iface.device}`)).toEqual(['wan:wan', 'lan-p1:lan1']);
+    expect(result.model.spec.networks.filter(n => n.role !== 'mgmt').every(n => n.ipamDriver === 'none')).toBe(true);
+  });
+
   it('parses macvlan network with driverOptions', () => {
     const macvlanYaml = `
 apiVersion: vcpe.dev/v1

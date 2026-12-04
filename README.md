@@ -140,6 +140,7 @@ before apply.
 | `webconfig` | Development-only WebConfig server for Gateway's bundled `webcfg` client |
 | `event-sink` | XMiDT webhook consumer; logs matching WRP events as structured JSON |
 | `xb10` | XB10 CPE simulator |
+| `unity` | Unity home router (`unityd`) as a gateway; a locally built image (§ Unity Gateway) |
 | `oktopus` | Oktopus USP controller |
 | `generic-container` | Arbitrary container with configurable command |
 
@@ -226,6 +227,46 @@ them; both images must then be rebuilt. None of it is a real certificate.
 
 It is only for isolated local development and testing; it MUST NOT be used
 as a production deployment pattern.
+
+### Unity Gateway
+
+`unity` runs Unity's home router, `unityd`, as a gateway: its `wan` leases an
+address from the BNG by DHCP, and it bridges its lan ports into its home
+network, which it serves with DHCP and DNS (192.168.1.1/24, pool
+.100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG, Unity
+and a client on Unity's lan.
+
+The image is built locally and never published. Its base is meta-unity's
+`unity-container-image`, built in the `builder-20.04` container and imported
+into Podman as `localhost/unity-base:latest`:
+
+```bash
+podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/bpi && source openembedded-core/oe-init-build-env build-bananapi4-rdk-broadband >/dev/null && bitbake unity-container-image'
+podman exec builder-20.04 cat /home/stepherg/projects/bpi/meta-unity/scripts/podman-import.sh | sh
+vcpe up --manifest manifests/dev/unity.yaml
+```
+
+`vcpe up` builds `localhost/unity:dev` from `services/unity` when it is
+missing; remove that image to rebuild it after the base or `services/unity`
+changes. `vcpe stamp` and `vcpe release` leave `localhost/` images alone.
+
+- **Interfaces:** each interface's `device` names the Unity port it is: one
+  `wan` (DHCP, `defaultRoute`) and up to three of `lan1` to `lan3`. Every
+  network it attaches to must be `ipamDriver: none`; Unity addresses its own
+  interfaces. Nothing is renamed in the container (netavark removes each
+  interface by the name it gave it): `runtime-init-unity` finds each by MAC
+  and writes a layer pointing Unity's port at it.
+- **Config:** `product` (only `router`, the default, for now; the image holds
+  Unity's other products for later roles), `lan` (`ipv4`, `dhcpStart`,
+  `dhcpEnd`, `leaseTime`: the home network in place of Unity's default) and
+  `env` (e.g. `UNITY_LOG: debug`).
+- **Health:** Unity's firewall drops input on interfaces it does not manage,
+  so the health network is given to a network namespace of its own,
+  `vcpe-health` (an ipvlan of the health interface), where `vcpe-healthd`
+  serves. Its checks ask `unityd` over its socket: `unityd`, `config` (no
+  configuration signal raised, such as a rejected layer), `upstream` (the wan
+  holds a lease) and `home`. Inside the container,
+  `unity --socket /run/unity/api.sock get model.upstream wan` shows the wan.
 
 ## Network Fields
 
