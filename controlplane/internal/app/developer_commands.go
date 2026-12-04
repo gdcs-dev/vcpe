@@ -239,7 +239,10 @@ func runRelease(opts Options) (daemon.CommandResponse, error) {
 		}
 		deploymentNames = append(deploymentNames, doc.Metadata.Name)
 		for _, svc := range doc.Spec.Services {
-			if svc.Image.BuildContext == "" {
+			// Only first-party images are released; a local-only one
+			// (localhost/...) is built from a locally imported base and never
+			// published.
+			if svc.Image.BuildContext == "" || manifest.IsLocalImage(svc.Image.Repository) {
 				continue
 			}
 			if svc.Image.Tag != version {

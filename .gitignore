@@ -27,6 +27,10 @@ compose.env
 runtime/
 vcpe-healthd
 runtime-init-*
+# ...but not their Go sources: the patterns above also match the source
+# directories under controlplane/cmd.
+!controlplane/cmd/runtime-init-*/
+!controlplane/cmd/vcpe-healthd/
 
 # Generic-container compose.yaml staged by the orchestrator for the client service
 services/client/compose.yaml

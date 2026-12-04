@@ -70,6 +70,13 @@ const DEFAULT_SERVICE_TEMPLATES: Record<string, DropTemplate> = {
       { role: 'lan-p4', device: 'eth3', sharing: 'unique' },
     ],
   },
+  // A unity interface's device names the Unity port it is (wan, lan1..lan3).
+  unity: {
+    interfaces: [
+      { role: 'wan',    device: 'wan',  sharing: 'shared' },
+      { role: 'lan-p1', device: 'lan1', sharing: 'unique' },
+    ],
+  },
 };
 
 // ─── Custom node/edge registration ───────────────────────────────────────────
@@ -248,7 +255,7 @@ export default function App() {
 
       // Infrastructure service types that "own" networks.
       // rootInfraTypes (bng) connect to all peers; non-root infra (gateway, xb10) connect only to clients.
-      const infraTypes = new Set(['bng', 'gateway', 'xb10']);
+      const infraTypes = new Set(['bng', 'gateway', 'xb10', 'unity']);
       const rootInfraTypes = new Set(['bng']);
 
       for (const [role, svcNames] of Object.entries(netServices)) {
@@ -418,7 +425,7 @@ export default function App() {
       // Infrastructure service types. When an infra endpoint is swapped for
       // another infra endpoint (hub swap, e.g. bng→gateway), the CLIENT service
       // that STAYED needs its role updated. When a client moves, it gets updated.
-      const infraSvcTypes = new Set(['bng', 'gateway']);
+      const infraSvcTypes = new Set(['bng', 'gateway', 'unity']);
 
       if (movedFromId) {
         const newDestId = (newSrc !== oldSrc && newSrc !== oldTgt) ? newSrc

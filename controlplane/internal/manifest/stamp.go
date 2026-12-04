@@ -3,14 +3,21 @@ package manifest
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
+// IsLocalImage reports whether repository names an image that exists only in
+// the local Podman store (localhost/...): it is never pulled or published.
+func IsLocalImage(repository string) bool {
+	return strings.HasPrefix(repository, "localhost/")
+}
+
 // StampManifestFile rewrites the manifest at path, updating the image.tag to
 // version and image.pullPolicy to "always-pull" for every first-party service
 // (those with a non-empty buildContext). Third-party images (no buildContext)
-// are left unchanged.
+// and local-only images (IsLocalImage) are left unchanged.
 //
 // The file is rewritten using the gopkg.in/yaml.v3 Node API so all comments
 // and formatting are preserved.
@@ -59,8 +66,9 @@ func stampServices(root *yaml.Node, version string) error {
 		if img == nil || img.Kind != yaml.MappingNode {
 			continue
 		}
-		// Only stamp first-party images (those that are built, not just pulled).
-		if nodeValue(img, "buildContext") == "" {
+		// Only stamp first-party images (those that are built, not just pulled),
+		// and never a local-only one, which a release cannot pull.
+		if nodeValue(img, "buildContext") == "" || IsLocalImage(nodeValue(img, "repository")) {
 			continue
 		}
 		nodeSet(img, "tag", version)

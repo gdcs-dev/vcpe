@@ -29,7 +29,7 @@ export interface ServiceNodeData {
  * - bridge headers are cosmetic grouping elements (no handle); member rows have full handles
  */
 export function ServiceNode({ data, selected }: NodeProps<ServiceNodeData>) {
-  const isGeneric = !['bng', 'gateway'].includes(data.type);
+  const isGeneric = !['bng', 'gateway', 'unity'].includes(data.type);
 
   // Precompute display labels; eth{n} counter is shared across all rows for generic services.
   type Labeled<T> = T & { label: string };

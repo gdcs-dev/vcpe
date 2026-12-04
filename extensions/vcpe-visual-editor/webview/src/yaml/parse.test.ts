@@ -87,6 +87,20 @@ describe('parse', () => {
     expect(validateWireless(result.model)).toContain('6 GHz requires WPA3');
   });
 
+  it('parses the unity gateway manifest: ports, three radios, a 5 GHz client', () => {
+    const yaml = readFileSync(resolve(__dirname, '../../../../../manifests/dev/unity.yaml'), 'utf8');
+    const result = parse(yaml);
+    if ('error' in result) throw new Error(result.error);
+    const unity = result.model.spec.services.find(service => service.type === 'unity');
+    expect(unity?.interfaces?.map(iface => `${iface.role}:${iface.device}`)).toEqual(['wan:wan', 'lan-p1:lan1', 'lan-p2:lan2', 'lan-p3:lan3']);
+    expect(result.model.spec.networks.filter(n => n.role !== 'mgmt').every(n => n.ipamDriver === 'none')).toBe(true);
+    expect(unity?.radios?.map(radio => `${radio.name}:${radio.medium}:${radio.vaps?.[0].bridge}`))
+      .toEqual(['radio0:rf24:home', 'radio1:rf5:home', 'radio2:rf6:home']);
+    const client = result.model.spec.services.find(service => service.name === 'client');
+    expect(client?.radios?.map(radio => `${radio.mode}:${radio.medium}`)).toEqual(['station:rf5']);
+    expect(validateWireless(result.model)).toBeNull();
+  });
+
   it('parses macvlan network with driverOptions', () => {
     const macvlanYaml = `
 apiVersion: vcpe.dev/v1

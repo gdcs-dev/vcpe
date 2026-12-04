@@ -243,6 +243,25 @@ Gateway registration uses Talaria's authenticated live device registry at
 only while that ID is present in Talaria's current registry; a missing entry
 makes Gateway unhealthy even when the WebPA endpoint itself remains reachable.
 
+## Unity
+
+Unity reports `unityd` (the daemon answers on its API socket), `config` (no
+configuration health signal is raised, such as `config.layers-dropped` for a
+layer Unity rejected at start), `upstream` (the wan is up with a DHCP lease)
+and `home` (the home network is not down; with fewer than three lan ports it
+is degraded by the absent ones, which counts as healthy). A unity service with
+radios also reports `wifi` (every BSS is up).
+
+Unity's firewall drops input on every interface it does not manage, so its
+`vcpe-healthd` does not serve from the workload's own network namespace. The
+health network's interface keeps its name and loses its address there; an L2
+ipvlan child of it, with that address and default route, is in network
+namespace `vcpe-health`, where `vcpe-healthd` serves `9878`, run by the
+container's systemd as `vcpe-healthd.service` (`NetworkNamespacePath=`), which
+`runtime-init-unity` writes before it hands PID 1 to systemd. The reserved
+loopback mapping reaches it unchanged. The checks run `unity-health-probe`,
+which asks `unityd` over `/run/unity/api.sock` on the shared filesystem.
+
 ## Validation Prerequisites
 
 Podman smoke tests require a running Podman machine, local image-pull access,

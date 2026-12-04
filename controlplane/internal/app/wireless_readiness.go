@@ -24,11 +24,11 @@ var wirelessMeshTimeout = 45 * time.Second
 var wirelessMeshPoll = 250 * time.Millisecond
 
 // firmwareManagedVAPTypes are service types whose own wireless stack (e.g.
-// RDK-B OneWifi on xb10) creates and names the VAPs on the radios the control
-// plane attaches. The planned VAP devices do not apply to them and they have
-// no gateway-health-probe, so VAP readiness is not awaited; the radios
-// themselves are still ensured and released.
-var firmwareManagedVAPTypes = map[string]bool{"xb10": true}
+// RDK-B OneWifi on xb10, Unity's hostapd on unity) creates and names the VAPs
+// on the radios the control plane attaches. The planned VAP devices do not
+// apply to them and they have no gateway-health-probe, so VAP readiness is
+// not awaited; the radios themselves are still ensured and released.
+var firmwareManagedVAPTypes = map[string]bool{"xb10": true, "unity": true}
 
 // firmwareManagedAuthenticationTimeout replaces wirelessAuthenticationTimeout
 // when a firmware-managed service has AP radios: its stack brings the VAPs up
