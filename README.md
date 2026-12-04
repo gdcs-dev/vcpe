@@ -139,7 +139,7 @@ before apply.
 | `webpa` | WebPA / WebConfig device-management server |
 | `webconfig` | Development-only WebConfig server for Gateway's bundled `webcfg` client |
 | `event-sink` | XMiDT webhook consumer; logs matching WRP events as structured JSON |
-| `xb10` | XB10 CPE simulator |
+| `xb10` | XB10 CPE simulator (meta-rdk-container's RDK-B simulator), on a locally imported base (§ XB10) |
 | `unity` | Unity home router (`unityd`) as a gateway, on a locally imported base (§ Unity Gateway) |
 | `oktopus` | Oktopus USP controller |
 | `generic-container` | Arbitrary container with configurable command |
@@ -221,12 +221,30 @@ PKI made by `scripts/make-dev-pki`: a throwaway CA (its key is discarded), a
 server certificate for `webconfig`/`xconfwebconfig` in
 `services/webconfig/container/pki/`, and a gateway client certificate
 (PKCS#12, password `vcpe-development-only`) in
-`services/xb10/container/pki/`, which the meta-rdk-container XB10 simulator
+`services/xb10/container/pki/`, which the xb10 image (`services/xb10`)
 installs as its device certificate. Rerunning the script replaces all of
 them; both images must then be rebuilt. None of it is a real certificate.
 
 It is only for isolated local development and testing; it MUST NOT be used
 as a production deployment pattern.
+
+### XB10
+
+`xb10` runs meta-rdk-container's RDK-B simulator. Its image is
+`ghcr.io/gdcs-dev/xb10`, built from `services/xb10/Containerfile` on a local
+base, `localhost/rdkb-sim-dev:latest`: the simulator with its SDK, which
+meta-rdk-container's `scripts/build-dev-image.sh` makes in Podman from the
+image built in the `builder-20.04` container (its README, "Dev image"). The Containerfile adds vCPE's runtime pieces and points WebPA,
+WebConfig and XConf at vCPE's services, with the development PKI above as the
+device certificate. `vcpe up --manifest manifests/dev/xb10.yaml` builds the
+image when it is missing; `manifests/xb10.yaml` pulls a released one.
+meta-rdk-container's `scripts/build-vcpe-image.sh` builds the same
+Containerfile on another base (`BASE_IMAGE`), such as the plain simulator.
+`services/xb10/Containerfile.xb10` is the image on the real XB10 firmware
+(`localhost/xb10-dev:latest`) that came before it; no manifest builds it.
+
+The image is released like the others; release with `--backend podman`,
+where its base is (the default backend, docker, has none).
 
 ### Unity Gateway
 
@@ -241,7 +259,7 @@ Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
 `medium` picks the radio); a wired one may join any lan port.
 
 The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
-`services/unity`. Its base, like the XB10's (`localhost/xb10-dev`), is local:
+`services/unity`. Its base, like the XB10's (`localhost/rdkb-sim-dev`), is local:
 meta-unity's `unity-container-image`, built in the `builder-20.04` container
 and imported into Podman as `localhost/unity-base:latest`:
 

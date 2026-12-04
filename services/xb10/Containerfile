@@ -1,96 +1,106 @@
-FROM localhost/xb10-dev:latest
+# vCPE's xb10 service: the RDK-B simulator, from meta-rdk-container, with
+# vCPE's runtime pieces. Its base is local, as unity's is: meta-rdk-container's
+# scripts/build-dev-image.sh imports the simulator with its SDK as
+# localhost/rdkb-sim-dev:latest (see README.md, "XB10"); scripts/podman-import.sh
+# imports the plain simulator as localhost/rdkb-sim:latest, for BASE_IMAGE.
+# This adds:
+#   runtime-init-xb10   vCPE startup contract / radio wait, then the CMD
+#   entrypoint.sh       renames interfaces by MAC (IFACE_<role>_MAC/_DEVICE)
+#   vcpe-healthd        health endpoint, with health-probe.sh
+#   webpa endpoints     talaria/themis inside the vCPE topology, set for every
+#                       partner in partners_defaults.json (the image itself
+#                       has all production endpoints neutralized to .invalid)
+#   webconfig endpoint  vCPE's webconfig service (http://webconfig:9000), the
+#                       same way, for the webconfig client (webcfg). Its
+#                       supplementary telemetry URL stays neutralized: the
+#                       vCPE service has no telemetry profiles.
+#   XConf endpoints     every XConf URL (RFC feature control, DCM/log upload
+#                       settings, Telemetry 2.0 settings, firmware) points at
+#                       the XConf data service vCPE's webconfig service also
+#                       runs, over HTTPS with client certificates
+#                       (https://xconfwebconfig:9443), keeping its path, in
+#                       partners_defaults.json, rfc.properties, dcm.properties,
+#                       utopia's system defaults and scripts. The XB10's XConf
+#                       clients (rfcMgr, telemetry2_0) only use HTTPS with the
+#                       device's mTLS certificate.
+#   dev PKI             from scripts/make-dev-pki: its CA joins the trust
+#                       store, the dev gateway certificate is the device
+#                       certificate (/nvram/certs/devicecert_1.pk12, the
+#                       certificate selector's first MTLS entry) and its
+#                       password is credential cfgDynamicxpki in the
+#                       simulator's credential store (meta-rdk-container's
+#                       mountutils.bbappend), and kquhqtoczcbx for shell
+#                       clients, which ask rdkssacli, which runs
+#                       configparamgen: a development front
+#                       (configparamgen-dev.sh) serves the store's names and
+#                       passes everything else to the image's own
+#                       configparamgen, kept as configparamgen.rdk.
+#                       Development only: none of it is a real certificate.
+#   DCM settings        vcpe-dcm-settings.path rebuilds /tmp/DCMSettings.conf
+#                       (the log uploader's upload URL and schedules) each
+#                       time telemetry2_0 saves XConf's DCM response; the
+#                       DCM agent that does this on a gateway is not in the
+#                       simulator, and DCMscript.sh converts the response at
+#                       boot, before T2 has fetched it.
+#   usp_factory_reset.conf
+#                       the USP agent's controller: vCPE's Oktopus over STOMP
+#                       (oktopus:61613)
+# The simulator's shell is BusyBox: the scripts use head -n 1, not head -1.
+#
+# Containerfile.xb10 is the image on the real XB10 firmware that came before
+# it, with that image's workarounds; no manifest builds it.
+ARG BASE_IMAGE=localhost/rdkb-sim-dev:latest
+FROM ${BASE_IMAGE}
 
-ARG TARGET_ARCH=cortexa53
-ARG TARGETOS
-ARG TARGETARCH
+ARG TARGETOS=linux
+ARG TARGETARCH=arm64
 
-RUN mkdir -p /nvram/secure \
-   && mkdir -p /rdklogs/logs
-
-RUN systemctl mask \
-   reboot.target \
-   rebootCleanUp.service \
-   systemd-reboot.service \
-   brcm-license.service \
-   brcm-cm.service \
-   miniupnpd.service \
-   rdkssaeccdaemon.service \
-   cpcd.service \
-   zigbeed-tty.path \
-   ble_rcp.service \
-   radiusauthd.service \
-   rdkssainit.service \
-   oem-cm-verification.service \
-   rng-tools.service \
-   brcm-net.service \
-   ProcessResetDetect.service \
-   simulator-sysevent.service \
-   erouter-rename.service \
-   ethwan-static-apply.service \
-   ethwan-static-capture.service \
-   coredump-upload.service \
-   minidump-on-bootup-upload.service \
-   var.mount
-
-RUN mkdir -p /data_bak /data_bak /nvram/secure/oemdata
-
-RUN ln -s /bin/ifconfig /sbin/ifconfig
-#RUN touch /nvram/ETHWAN_ENABLE
-ENV SDKTARGETSYSROOT=/
-ENV TARGET_ARCH=${TARGET_ARCH}
-
-#RUN echo 'MODEL_NAME=xb10-simulator' >> /etc/device.properties
-RUN echo 'MODEL_NAME=SG417DBCT' >> /etc/device.properties
-
-RUN echo 'PS1="[\u@xb10-dev \W]\\$ "' >> /home/root/.bashrc
-
-COPY container/usp_factory_reset.conf /etc/usp-pa/usp_factory_reset.conf
 COPY container/platforms/${TARGETOS}-${TARGETARCH}/runtime-init-xb10 /usr/local/bin/runtime-init-xb10
 COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/vcpe-healthd
 COPY container/vcpe-healthd.service /etc/systemd/system/vcpe-healthd.service
 COPY container/entrypoint.sh /usr/local/bin/xb10-legacy-entrypoint.sh
-COPY container/simulator-config.sh /usr/local/bin/simulator-config.sh
-COPY container/simulator-config.service /etc/systemd/system/simulator-config.service
 COPY container/health-probe.sh /usr/local/bin/xb10-health-probe
-COPY container/nvram-sim/ /
-COPY container/udhcpc.script.sh /etc/udhcpc.script
-RUN chmod 0755 /etc/udhcpc.script
+COPY container/usp_factory_reset.conf /etc/usp-pa/usp_factory_reset.conf
+COPY container/pki/ /tmp/vcpe-pki/
+COPY container/configparamgen-dev.sh /tmp/configparamgen-dev.sh
+COPY container/vcpe-dcm-settings.sh /usr/local/bin/vcpe-dcm-settings
+COPY container/vcpe-dcm-settings.path container/vcpe-dcm-settings.service /etc/systemd/system/
 
-RUN chmod 0755 /usr/local/bin/runtime-init-xb10 /usr/local/bin/vcpe-healthd /usr/local/bin/xb10-legacy-entrypoint.sh /usr/local/bin/xb10-health-probe 
-RUN systemctl enable vcpe-healthd.service simulator-config.service
+RUN chmod 0755 /usr/local/bin/runtime-init-xb10 /usr/local/bin/vcpe-healthd \
+        /usr/local/bin/xb10-legacy-entrypoint.sh /usr/local/bin/xb10-health-probe \
+        /usr/local/bin/vcpe-dcm-settings \
+    && mkdir -p /etc/systemd/system/multi-user.target.wants \
+    && ln -sf /etc/systemd/system/vcpe-healthd.service /etc/systemd/system/multi-user.target.wants/vcpe-healthd.service \
+    && ln -sf /etc/systemd/system/vcpe-dcm-settings.path /etc/systemd/system/multi-user.target.wants/vcpe-dcm-settings.path \
+    && sed -i -r \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.Server\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://talaria:6200#' \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.TokenServer\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://themis:6501#' \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.DNSText\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1webpa#' \
+        -e 's#("Device\.X_RDK_WebConfig\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://webconfig:9000/api/v1/device/{mac}/config#' \
+        /etc/partners_defaults.json \
+    && ! grep -qE '"Device\.X_RDKCENTRAL-COM_Webpa\.(Server|TokenServer)\.URL"[[:space:]]*:[[:space:]]*"https' /etc/partners_defaults.json \
+    && ! grep -qE '"Device\.X_RDK_WebConfig\.URL"[[:space:]]*:[[:space:]]*"(https|")' /etc/partners_defaults.json \
+    && xconf_hosts='(secure|recovery|ci)\.xconfds\.coast\.xcal\.tv\.invalid|xconf\.xcal\.tv\.invalid|xconf\.xdp\.eu-1\.xcal\.tv\.invalid' \
+    && for f in $(grep -rlsE "https?://(${xconf_hosts})" /etc /lib/rdk /usr/ccsp); do \
+           sed -i -r "s#https?://(${xconf_hosts})#https://xconfwebconfig:9443#g" "$f"; \
+       done \
+    && left=$(grep -rlsE "https?://(${xconf_hosts})" /etc /lib/rdk /usr/ccsp || true) \
+    && { [ -z "$left" ] || { echo "XConf URLs left in: $left" >&2; false; }; } \
+    && grep -q 'RFC_CONFIG_SERVER_URL=https://xconfwebconfig:9443/featureControl/getSettings' /etc/rfc.properties \
+    && cp /tmp/vcpe-pki/ca.crt /etc/ssl/certs/vcpe-dev-ca.pem \
+    && cat /tmp/vcpe-pki/ca.crt >>/etc/ssl/certs/ca-certificates.crt \
+    && ln -sf vcpe-dev-ca.pem "/etc/ssl/certs/$(openssl x509 -hash -noout -in /tmp/vcpe-pki/ca.crt).0" \
+    && install -d -m 0700 /nvram/certs /etc/rdkb-sim/rdkconfig \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pk12 /nvram/certs/devicecert_1.pk12 \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pass /etc/rdkb-sim/rdkconfig/cfgDynamicxpki \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pass /etc/rdkb-sim/rdkconfig/kquhqtoczcbx \
+    && { [ ! -e /usr/bin/configparamgen ] || mv /usr/bin/configparamgen /usr/bin/configparamgen.rdk; } \
+    && install -m 0755 /tmp/configparamgen-dev.sh /usr/bin/configparamgen \
+    && rm -rf /tmp/vcpe-pki /tmp/configparamgen-dev.sh
 
-# Fix broken /etc/snmp/snmpd.conf symlink (target /etc/var/ doesn't exist in container)
-RUN rm /etc/snmp/snmpd.conf && \
-   printf 'agentaddress tcp:127.0.0.1:1161\nsyslocation "RDK Gateway"\nsyscontact admin@localhost\nrocommunity public\nrwcommunity private\ndlmod ccsp_snmp_plugin /usr/lib/libsnmp_plugin.so\n' \
-   > /etc/snmp/snmpd.conf
-
-RUN sed -i \
-   '/dmcli eRT retv Device.X_CISCO_COM_CableModem.MACAddress/a\        if [ -z "$mac" ]; then mac=`cat /sys/class/net/erouter0/address 2>/dev/null | tr '"'"'[a-f]'"'"' '"'"'[A-F]'"'"'`; fi' \
-   /lib/rdk/utils.sh
-
-RUN sed -i 's|https://webpa.rdkcentral.com:8080|http://talaria:6200|g' /etc/partners_defaults.json \
-   && sed -i 's|https://webpa-token.com|http://themis:6501|g' /etc/partners_defaults.json \
-   && sed -i 's|webpa.rdkcentral.com|webpa|g' /etc/partners_defaults.json \
-   && sed -i 's/sleep 300/sleep 5/g' /lib/systemd/system/rfc.service \
-   && sed -i 's/sleep 60/sleep 5/g' /lib/systemd/system/ulogd.service \
-   && sed -i 's/sleep 30/sleep 5/g' /lib/systemd/system/CcspXdnsSsp.service \
-   && sed -i 's/sleep 300/sleep 5/g' /lib/systemd/system/CcspXconf.service \
-   && sed -i 's/sleep 30/sleep 5/g' /lib/systemd/system/CcspAdvSecuritySsp.service \
-   && sed -i 's/CaptivePortal_Enable=true/CaptivePortal_Enable=false/g' /etc/utopia/system_defaults \
-   && sed -i 's/#$GeneralPurposeFirewallRuleCount=1/$GeneralPurposeFirewallRuleCount=1/g' /etc/utopia/system_defaults \
-   && sed -i 's/#$GeneralPurposeFirewallRule_1=-A INPUT -i eth0 -j ACCEPT/$GeneralPurposeFirewallRule_1=-I INPUT -i vcpe-health0 -j ACCEPT/g' /etc/utopia/system_defaults
-
-RUN echo "src/gz all https://gdcs-dev.github.io/packages/ipk/all" | tee -a /etc/opkg/customfeeds.conf \
-   && echo "src/gz cortexa53 https://gdcs-dev.github.io/packages/ipk/cortexa53" | tee -a /etc/opkg/customfeeds.conf \
-   && echo "src/gz xb10 https://gdcs-dev.github.io/packages/ipk/xb10" | tee -a /etc/opkg/customfeeds.conf \
-   && opkg update
-
-RUN opkg install hermesfs
-RUN systemctl enable hermesfs.service
-
-RUN printf '#!/bin/sh\nmkdir -p /root/.rustup-tmp\nexport TMPDIR=/root/.rustup-tmp\ncurl --proto '\''=https'\'' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\nprintf '\''[net]\\ngit-fetch-with-cli = true\\n'\'' > $HOME/.cargo/config.toml\n' > /usr/bin/install-rust.sh && \
-   chmod +x /usr/bin/install-rust.sh
-
+# systemd as PID 1 (runtime-init-xb10 execs the CMD): its clean stop signal.
+ENV container=podman
+STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/usr/local/bin/runtime-init-xb10"]
 CMD ["/usr/local/bin/xb10-legacy-entrypoint.sh", "/sbin/init"]
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["/usr/local/bin/vcpe-healthd", "--check"]

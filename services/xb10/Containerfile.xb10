@@ -1,0 +1,104 @@
+# The XB10 image vCPE ran before the RDK-B simulator: vCPE's runtime pieces on
+# the real XB10 firmware image, imported as localhost/xb10-dev:latest, with
+# workarounds for it (Broadcom unit masks, nvram-sim, simulator-config.sh with
+# dummy wl0-2 and its own DHCP clients on cm0/erouter0, opkg feeds). No
+# manifest builds it; the xb10 service's image is ./Containerfile, on the
+# simulator. Build it by hand to run that image:
+#   podman build --arch arm64 -f services/xb10/Containerfile.xb10 \
+#       -t ghcr.io/gdcs-dev/xb10:dev services/xb10
+FROM localhost/xb10-dev:latest
+
+ARG TARGET_ARCH=cortexa53
+ARG TARGETOS
+ARG TARGETARCH
+
+RUN mkdir -p /nvram/secure \
+   && mkdir -p /rdklogs/logs
+
+RUN systemctl mask \
+   reboot.target \
+   rebootCleanUp.service \
+   systemd-reboot.service \
+   brcm-license.service \
+   brcm-cm.service \
+   miniupnpd.service \
+   rdkssaeccdaemon.service \
+   cpcd.service \
+   zigbeed-tty.path \
+   ble_rcp.service \
+   radiusauthd.service \
+   rdkssainit.service \
+   oem-cm-verification.service \
+   rng-tools.service \
+   brcm-net.service \
+   ProcessResetDetect.service \
+   simulator-sysevent.service \
+   erouter-rename.service \
+   ethwan-static-apply.service \
+   ethwan-static-capture.service \
+   coredump-upload.service \
+   minidump-on-bootup-upload.service \
+   var.mount
+
+RUN mkdir -p /data_bak /data_bak /nvram/secure/oemdata
+
+RUN ln -s /bin/ifconfig /sbin/ifconfig
+#RUN touch /nvram/ETHWAN_ENABLE
+ENV SDKTARGETSYSROOT=/
+ENV TARGET_ARCH=${TARGET_ARCH}
+
+#RUN echo 'MODEL_NAME=xb10-simulator' >> /etc/device.properties
+RUN echo 'MODEL_NAME=SG417DBCT' >> /etc/device.properties
+
+RUN echo 'PS1="[\u@xb10-dev \W]\\$ "' >> /home/root/.bashrc
+
+COPY container/usp_factory_reset.conf /etc/usp-pa/usp_factory_reset.conf
+COPY container/platforms/${TARGETOS}-${TARGETARCH}/runtime-init-xb10 /usr/local/bin/runtime-init-xb10
+COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/vcpe-healthd
+COPY container/vcpe-healthd.service /etc/systemd/system/vcpe-healthd.service
+COPY container/entrypoint.sh /usr/local/bin/xb10-legacy-entrypoint.sh
+COPY container/simulator-config.sh /usr/local/bin/simulator-config.sh
+COPY container/simulator-config.service /etc/systemd/system/simulator-config.service
+COPY container/health-probe.sh /usr/local/bin/xb10-health-probe
+COPY container/nvram-sim/ /
+COPY container/udhcpc.script.sh /etc/udhcpc.script
+RUN chmod 0755 /etc/udhcpc.script
+
+RUN chmod 0755 /usr/local/bin/runtime-init-xb10 /usr/local/bin/vcpe-healthd /usr/local/bin/xb10-legacy-entrypoint.sh /usr/local/bin/xb10-health-probe 
+RUN systemctl enable vcpe-healthd.service simulator-config.service
+
+# Fix broken /etc/snmp/snmpd.conf symlink (target /etc/var/ doesn't exist in container)
+RUN rm /etc/snmp/snmpd.conf && \
+   printf 'agentaddress tcp:127.0.0.1:1161\nsyslocation "RDK Gateway"\nsyscontact admin@localhost\nrocommunity public\nrwcommunity private\ndlmod ccsp_snmp_plugin /usr/lib/libsnmp_plugin.so\n' \
+   > /etc/snmp/snmpd.conf
+
+RUN sed -i \
+   '/dmcli eRT retv Device.X_CISCO_COM_CableModem.MACAddress/a\        if [ -z "$mac" ]; then mac=`cat /sys/class/net/erouter0/address 2>/dev/null | tr '"'"'[a-f]'"'"' '"'"'[A-F]'"'"'`; fi' \
+   /lib/rdk/utils.sh
+
+RUN sed -i 's|https://webpa.rdkcentral.com:8080|http://talaria:6200|g' /etc/partners_defaults.json \
+   && sed -i 's|https://webpa-token.com|http://themis:6501|g' /etc/partners_defaults.json \
+   && sed -i 's|webpa.rdkcentral.com|webpa|g' /etc/partners_defaults.json \
+   && sed -i 's/sleep 300/sleep 5/g' /lib/systemd/system/rfc.service \
+   && sed -i 's/sleep 60/sleep 5/g' /lib/systemd/system/ulogd.service \
+   && sed -i 's/sleep 30/sleep 5/g' /lib/systemd/system/CcspXdnsSsp.service \
+   && sed -i 's/sleep 300/sleep 5/g' /lib/systemd/system/CcspXconf.service \
+   && sed -i 's/sleep 30/sleep 5/g' /lib/systemd/system/CcspAdvSecuritySsp.service \
+   && sed -i 's/CaptivePortal_Enable=true/CaptivePortal_Enable=false/g' /etc/utopia/system_defaults \
+   && sed -i 's/#$GeneralPurposeFirewallRuleCount=1/$GeneralPurposeFirewallRuleCount=1/g' /etc/utopia/system_defaults \
+   && sed -i 's/#$GeneralPurposeFirewallRule_1=-A INPUT -i eth0 -j ACCEPT/$GeneralPurposeFirewallRule_1=-I INPUT -i vcpe-health0 -j ACCEPT/g' /etc/utopia/system_defaults
+
+RUN echo "src/gz all https://gdcs-dev.github.io/packages/ipk/all" | tee -a /etc/opkg/customfeeds.conf \
+   && echo "src/gz cortexa53 https://gdcs-dev.github.io/packages/ipk/cortexa53" | tee -a /etc/opkg/customfeeds.conf \
+   && echo "src/gz xb10 https://gdcs-dev.github.io/packages/ipk/xb10" | tee -a /etc/opkg/customfeeds.conf \
+   && opkg update
+
+RUN opkg install hermesfs
+RUN systemctl enable hermesfs.service
+
+RUN printf '#!/bin/sh\nmkdir -p /root/.rustup-tmp\nexport TMPDIR=/root/.rustup-tmp\ncurl --proto '\''=https'\'' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\nprintf '\''[net]\\ngit-fetch-with-cli = true\\n'\'' > $HOME/.cargo/config.toml\n' > /usr/bin/install-rust.sh && \
+   chmod +x /usr/bin/install-rust.sh
+
+ENTRYPOINT ["/usr/local/bin/runtime-init-xb10"]
+CMD ["/usr/local/bin/xb10-legacy-entrypoint.sh", "/sbin/init"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["/usr/local/bin/vcpe-healthd", "--check"]
