@@ -7,8 +7,11 @@ metadata:
   annotations:
     description: >-
       Unity's home router (unityd) as the gateway: its wan leases from the BNG,
-      and a client on its lan leases from Unity and reaches the BNG through it.
-      Needs the local image base, localhost/unity-base:latest (README, "Unity").
+      and it serves one WPA3 SSID on a 2.4 GHz, a 5 GHz and a 6 GHz radio, on
+      its home network. A Wi-Fi client on the 5 GHz radio leases from Unity
+      and reaches the BNG through it. Needs the local image base,
+      localhost/unity-base:latest, and vCPE's radio manager (README, "Unity
+      Gateway").
 spec:
   networks:
     - role: mgmt
@@ -24,9 +27,23 @@ spec:
         cidr: 10.7.220.0/24
         gateway: 10.7.220.1
         pool: { start: 10.7.220.10, end: 10.7.220.250 }
-    # Unity's lan port: Unity bridges it and serves its DHCP and DNS.
+    # Unity's lan port: Unity bridges it into its home network, with the
+    # radios' SSID, and serves its DHCP and DNS. Attach a wired client here.
     - role: lan-p1
       ipamDriver: none
+  # Unity's radios are vCPE's mac80211_hwsim radios on these media, attached
+  # to the unity container after it starts.
+  wirelessMedia:
+    - { name: rf24, band: 2.4ghz, channel: 1, widthMHz: 20 }
+    - { name: rf5, band: 5ghz, channel: 36, widthMHz: 20 }
+    - { name: rf6, band: 6ghz, channel: 5, widthMHz: 20 }
+  # WPA3: 6 GHz admits nothing else (Unity serves it WPA3 alone).
+  wirelessNetworks:
+    - { name: home, ssid: vcpe-unity, security: wpa3-personal, passphraseSecretRef: unity-wifi }
+  secrets:
+    - name: unity-wifi
+      provider: literal
+      value: vcpe-development-only
   services:
     - name: bng
       type: bng
@@ -64,11 +81,36 @@ spec:
       interfaces:
         - { role: wan, device: wan, defaultRoute: true }
         - { role: lan-p1, device: lan1 }
+      # A bridge names a Unity network: home, the router's. Each radio serves
+      # one SSID (VAP slot 0) on it, its BSSID the radio's own MAC.
+      bridges:
+        - { name: home }
+      radios:
+        - name: ap24
+          medium: rf24
+          device: wlan0
+          mode: ap
+          vaps:
+            - { slot: 0, network: home, bridge: home }
+        - name: ap5
+          medium: rf5
+          device: wlan1
+          mode: ap
+          vaps:
+            - { slot: 0, network: home, bridge: home }
+        - name: ap6
+          medium: rf6
+          device: wlan2
+          mode: ap
+          vaps:
+            - { slot: 0, network: home, bridge: home }
       # Optional: Unity's home network, in place of 192.168.1.1/24 with the
       # pool .100-.249.
       # config:
       #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
       dependsOn: [bng]
+    # The client joins Unity's SSID on the 5 GHz radio (rf5) and leases from
+    # Unity. Change its medium to rf24 or rf6 for the other radios.
     - name: client
       type: generic-container
       replicas: 1
@@ -77,11 +119,8 @@ spec:
         tag: dev
         pullPolicy: build-if-missing
         buildContext: services/client
-      interfaces:
-        - role: lan-p1
-          defaultRoute: true
+      radios:
+        - { name: wifi, medium: rf5, network: home, device: wlan0, mode: station, addressing: dhcp, defaultRoute: true }
       config:
-        env:
-          VCPE_INIT_NAMESERVER_FROM_ROUTE: "1"
         command: ["/usr/local/bin/client"]
       dependsOn: [unity]

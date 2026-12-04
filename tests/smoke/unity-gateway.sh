@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Live proof of the unity gateway (manifests/dev/unity.yaml, as deployment
-# unity-smoke, on subnets of its own): Unity leases its wan from the
-# BNG, a client on its lan leases from Unity and reaches the BNG through it, and
-# Unity's health endpoint (served from netns vcpe-health) reports healthy.
+# unity-smoke, on subnets of its own): Unity leases its wan from the BNG and
+# serves a WPA3 SSID on its 2.4, 5 and 6 GHz radios; the client joins it on
+# the 5 GHz radio, leases from Unity and reaches the BNG through it; and Unity's
+# health endpoint (served from netns vcpe-health) reports healthy.
 # Opt-in: it brings up and tears down a real deployment, in vcpe's own state
 # root, so its health port is reserved beside any running deployment's. Needs
-# localhost/unity-base:latest (README, "Unity Gateway").
+# localhost/unity-base:latest and vCPE's radio manager (README, "Unity Gateway").
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -65,11 +66,26 @@ wait_for() {
 }
 
 wait_for "Unity's wan lease" podman exec "$unity" /usr/local/bin/unity-health-probe upstream
-wait_for "the client's lease from Unity" sh -c "podman exec $client ip -4 -o addr show eth0 | grep -q 'inet 192\\.168\\.1\\.'"
+wait_for "Unity's BSSes" podman exec "$unity" /usr/local/bin/unity-health-probe wifi
+wait_for "the client's association and lease" sh -c "podman exec $client cat /run/vcpe/client/status | grep -q 'state=ready'"
+status=$(podman exec "$client" cat /run/vcpe/client/status)
+for want in 'medium=rf5' 'ipv4=192\.168\.1\.'; do
+    grep -q "$want" <<<"$status" || {
+        echo "unity gateway smoke: the client's status lacks $want:" >&2
+        echo "$status" >&2
+        exit 1
+    }
+done
 podman exec "$client" ping -c 2 -W 2 10.7.221.1 >/dev/null || {
     echo 'unity gateway smoke: the client cannot reach the BNG through Unity' >&2
     exit 1
 }
+for radio in ap24 ap5 ap6; do
+    podman exec "$unity" unity --socket /run/unity/api.sock get wifi.bss "home.$radio" | grep -q 'state: up' || {
+        echo "unity gateway smoke: Unity's $radio BSS is not up" >&2
+        exit 1
+    }
+done
 wait_for 'unity healthy in vcpe status' sh -c "'$vcpe_bin' status --name $name | grep -q 'health unity/0: healthy'"
 
 # Nothing was renamed: Podman's names are what Unity's ports match.

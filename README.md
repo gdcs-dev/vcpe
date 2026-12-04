@@ -233,8 +233,11 @@ as a production deployment pattern.
 `unity` runs Unity's home router, `unityd`, as a gateway: its `wan` leases an
 address from the BNG by DHCP, and it bridges its lan ports into its home
 network, which it serves with DHCP and DNS (192.168.1.1/24, pool
-.100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG, Unity
-and a client on Unity's lan.
+.100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG and
+Unity with a 2.4 GHz, a 5 GHz and a 6 GHz radio serving one WPA3 SSID on its
+home network, and a client that joins it on the 5 GHz radio (its `medium`
+picks the radio). Unity's `lan1` port is on the same network, for a wired
+client.
 
 The image is built locally and never published. Its base is meta-unity's
 `unity-container-image`, built in the `builder-20.04` container and imported
@@ -265,8 +268,21 @@ changes. `vcpe stamp` and `vcpe release` leave `localhost/` images alone.
   `vcpe-health` (an ipvlan of the health interface), where `vcpe-healthd`
   serves. Its checks ask `unityd` over its socket: `unityd`, `config` (no
   configuration signal raised, such as a rejected layer), `upstream` (the wan
-  holds a lease) and `home`. Inside the container,
-  `unity --socket /run/unity/api.sock get model.upstream wan` shows the wan.
+  holds a lease), `home`, and `wifi` (every BSS up) with radios. Inside the
+  container, `unity --socket /run/unity/api.sock get model.upstream wan` shows
+  the wan, and `get wifi.bss` and `get wifi.station` the Wi-Fi.
+- **Wi-Fi:** `radios` are access points on vCPE's hwsim radios, which vCPE
+  attaches after the container starts; `runtime-init-unity` waits for them
+  (the startup contract), then points Unity's radios at them and writes their
+  channels and SSIDs as a layer of Unity's. Each radio serves one SSID, in VAP
+  slot 0: its BSSID is the radio's MAC, the one vCPE's clients expect (Unity
+  would give further SSIDs BSSIDs of its own). The VAP's `bridge` names the
+  Unity network its clients join, declared in the service's `bridges` (only
+  `home`, the router's), and its wireless network must be `wpa2-personal` or
+  `wpa3-personal` (Unity serves no open network; on a 6 GHz radio, only
+  `wpa3-personal`). The passphrase becomes
+  Unity's secret `wifi/<network>`. Clients are `generic-container` station
+  radios on the same medium and wireless network, as with the gateway.
 
 ## Network Fields
 

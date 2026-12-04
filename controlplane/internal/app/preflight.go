@@ -49,8 +49,8 @@ func Preflight(doc manifest.Document) error {
 			}
 		}
 		if svc.Type == unity.TypeName {
-			if err := unity.ValidateNetworks(svc, doc.Spec.Networks); err != nil {
-				return fmt.Errorf("service %q interfaces: %w", svc.Name, err)
+			if err := unity.ValidateService(svc, doc.Spec); err != nil {
+				return fmt.Errorf("service %q: %w", svc.Name, err)
 			}
 		}
 

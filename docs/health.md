@@ -249,7 +249,8 @@ Unity reports `unityd` (the daemon answers on its API socket), `config` (no
 configuration health signal is raised, such as `config.layers-dropped` for a
 layer Unity rejected at start), `upstream` (the wan is up with a DHCP lease)
 and `home` (the home network is not down; with fewer than three lan ports it
-is degraded by the absent ones, which counts as healthy).
+is degraded by the absent ones, which counts as healthy). A unity service with
+radios also reports `wifi` (every BSS is up).
 
 Unity's firewall drops input on every interface it does not manage, so its
 `vcpe-healthd` does not serve from the workload's own network namespace. The

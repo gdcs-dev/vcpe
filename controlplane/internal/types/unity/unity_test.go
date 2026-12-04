@@ -96,15 +96,49 @@ func TestValidateInterfaces(t *testing.T) {
 	}
 }
 
-func TestValidateNetworks(t *testing.T) {
-	svc := manifest.Service{Name: "unity", Interfaces: []manifest.Interface{{Role: "wan", Device: "wan"}, {Role: "lan-p1", Device: "lan1"}}}
-	networks := []manifest.Network{{Role: "wan", IPAMDriver: "none"}, {Role: "lan-p1", IPAMDriver: "none"}, {Role: "mgmt"}}
-	if err := unity.ValidateNetworks(svc, networks); err != nil {
-		t.Errorf("container-managed networks: %v", err)
+func wifiService() (manifest.Service, manifest.Spec) {
+	svc := manifest.Service{
+		Name:       "unity",
+		Interfaces: []manifest.Interface{{Role: "wan", Device: "wan"}, {Role: "lan-p1", Device: "lan1"}},
+		Bridges:    []manifest.BridgeSpec{{Name: "home"}},
+		Radios: []manifest.Radio{
+			{Name: "ap24", Medium: "rf24", Device: "wlan0", Mode: manifest.RadioModeAP, VAPs: []manifest.VAP{{Slot: 0, Network: "home", Bridge: "home"}}},
+			{Name: "ap5", Medium: "rf5", Device: "wlan1", Mode: manifest.RadioModeAP, VAPs: []manifest.VAP{{Slot: 0, Network: "home", Bridge: "home"}}},
+		},
 	}
-	networks[1].IPAMDriver = ""
-	if err := unity.ValidateNetworks(svc, networks); err == nil || !strings.Contains(err.Error(), "ipamDriver: none") {
-		t.Errorf("Podman-managed lan: error = %v, want ipamDriver: none", err)
+	spec := manifest.Spec{
+		Networks:         []manifest.Network{{Role: "wan", IPAMDriver: "none"}, {Role: "lan-p1", IPAMDriver: "none"}, {Role: "mgmt"}},
+		WirelessNetworks: []manifest.WirelessNetwork{{Name: "home", SSID: "vcpe-unity", Security: manifest.WirelessWPA3Personal}},
+	}
+	return svc, spec
+}
+
+func TestValidateService(t *testing.T) {
+	svc, spec := wifiService()
+	if err := unity.ValidateService(svc, spec); err != nil {
+		t.Errorf("valid service: %v", err)
+	}
+	for name, testCase := range map[string]struct {
+		change func(*manifest.Service, *manifest.Spec)
+		want   string
+	}{
+		"managed lan":      {func(_ *manifest.Service, s *manifest.Spec) { s.Networks[1].IPAMDriver = "" }, "ipamDriver: none"},
+		"unknown bridge":   {func(v *manifest.Service, _ *manifest.Spec) { v.Bridges[0].Name = "brlan0" }, "names a Unity network"},
+		"addressed bridge": {func(v *manifest.Service, _ *manifest.Spec) { v.Bridges[0].IPv4 = "10.0.0.1/24" }, "config.lan"},
+		"station radio":    {func(v *manifest.Service, _ *manifest.Spec) { v.Radios[0].Mode = manifest.RadioModeStation }, "access-point radios"},
+		"second slot": {func(v *manifest.Service, _ *manifest.Spec) {
+			v.Radios[0].VAPs = append(v.Radios[0].VAPs, manifest.VAP{Slot: 1, Network: "home", Bridge: "home"})
+		}, "only VAP slot 0"},
+		"undeclared bridge": {func(v *manifest.Service, _ *manifest.Spec) { v.Radios[1].VAPs[0].Bridge = "guest" }, "one of the service's bridges"},
+		"open network":      {func(_ *manifest.Service, s *manifest.Spec) { s.WirelessNetworks[0].Security = manifest.WirelessOpen }, "wpa2-personal and wpa3-personal"},
+		"bad radio name":    {func(v *manifest.Service, _ *manifest.Spec) { v.Radios[0].Name = "AP_24" }, "Unity's names"},
+	} {
+		svc, spec := wifiService()
+		testCase.change(&svc, &spec)
+		err := unity.ValidateService(svc, spec)
+		if err == nil || !strings.Contains(err.Error(), testCase.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, testCase.want)
+		}
 	}
 }
 
@@ -185,6 +219,45 @@ func TestRender(t *testing.T) {
 	for _, artifact := range result.Artifacts {
 		if artifact.Key == "compose.env" && (strings.Contains(artifact.Content, "UNITY_LAN_") || !strings.Contains(artifact.Content, "UNITY_PRODUCT=router")) {
 			t.Errorf("compose.env without config:\n%s", artifact.Content)
+		}
+	}
+}
+
+func TestRenderWithRadios(t *testing.T) {
+	registered := lookup(t)
+	service := plan.Service{
+		Name:  "unity",
+		Type:  unity.TypeName,
+		Image: manifest.Image{Repository: "localhost/unity", Tag: "dev"},
+		Instances: []plan.Instance{{Index: 0,
+			Interfaces: []plan.Interface{{Role: "wan", Network: "edge-wan", Device: "wan", MAC: "02:00:00:00:00:01", Addressing: "dhcp"}},
+			Radios:     []plan.Radio{{Name: "ap24", Medium: "rf24", Device: "wlan0", Mode: manifest.RadioModeAP}},
+		}},
+	}
+	result, err := registered.Renderer().Render(context.Background(), render.Input{
+		Deployment:  plan.Deployment{Name: "edge", Networks: []plan.Network{{Role: "wan", Bridge: "edge-wan", IPAMDriver: "none"}}},
+		Service:     service,
+		HealthPorts: map[int]int{0: 47000},
+		WirelessCredentialFiles: map[string]render.SecretFileHandle{
+			"home": {HostPath: "/state/edge/wireless/home/passphrase", ContainerPath: "/etc/vcpe/credentials/wireless/home/passphrase"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	artifacts := map[string]string{}
+	for _, artifact := range result.Artifacts {
+		artifacts[artifact.Key] = artifact.Content
+	}
+	if !strings.Contains(artifacts["compose.env"], "VCPE_STARTUP_CONTRACT=/etc/vcpe/startup-contract.json\n") {
+		t.Errorf("compose.env lacks the startup contract:\n%s", artifacts["compose.env"])
+	}
+	for _, want := range []string{
+		"../startup-contracts/unity.json:/etc/vcpe/startup-contract.json:ro",
+		"/state/edge/wireless/home/passphrase:/etc/vcpe/credentials/wireless/home/passphrase:ro",
+	} {
+		if !strings.Contains(artifacts["compose.yaml"], want) {
+			t.Errorf("compose.yaml lacks volume %q:\n%s", want, artifacts["compose.yaml"])
 		}
 	}
 }

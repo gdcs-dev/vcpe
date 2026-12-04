@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -42,6 +43,9 @@ var LANPorts = []string{"lan1", "lan2", "lan3"}
 var defaultLANAddress = netip.MustParsePrefix("192.168.1.1/24")
 
 var leasePattern = regexp.MustCompile(`^[1-9][0-9]*[smhd]$`)
+
+// startupContractPath is where the container finds its startup contract.
+const startupContractPath = "/etc/vcpe/startup-contract.json"
 
 // Config is the typed configuration for a unity service.
 type Config struct {
@@ -130,12 +134,21 @@ func (serviceType) ValidateInterfaces(interfaces []manifest.Interface) error {
 	return nil
 }
 
-// ValidateNetworks requires every network a unity service attaches to to be
-// container-managed (ipamDriver: none): Unity leases its wan address and
-// serves its lan itself, and Podman addresses would compete with its own.
-func ValidateNetworks(svc manifest.Service, networks []manifest.Network) error {
-	byRole := make(map[string]manifest.Network, len(networks))
-	for _, network := range networks {
+// ValidateService checks what a unity service needs of the deployment:
+//   - every network it attaches to is container-managed (ipamDriver: none):
+//     Unity leases its wan address and serves its lan itself, and Podman
+//     addresses would compete with its own;
+//   - its bridges name Unity's networks (home, the router's), with nothing
+//     else set: Unity makes and addresses them (config.lan for home);
+//   - its radios are access points with one SSID each, in VAP slot 0 on a
+//     bridge it declares: Unity serves a radio's first SSID on the radio's own
+//     interface, whose MAC is the BSSID vCPE plans for slot 0, and gives any
+//     further SSID a BSSID of its own, which no client could expect;
+//   - their wireless networks are WPA2 or WPA3 Personal (Unity serves no open
+//     network), and every name is a Unity instance name.
+func ValidateService(svc manifest.Service, spec manifest.Spec) error {
+	byRole := make(map[string]manifest.Network, len(spec.Networks))
+	for _, network := range spec.Networks {
 		byRole[network.Role] = network
 	}
 	for _, iface := range svc.Interfaces {
@@ -144,7 +157,69 @@ func ValidateNetworks(svc manifest.Service, networks []manifest.Network) error {
 			return fmt.Errorf("interface %q: network %q must set ipamDriver: none; Unity addresses its own interfaces", iface.Role, iface.Role)
 		}
 	}
+	bridges := map[string]bool{}
+	for _, bridge := range svc.Bridges {
+		if !unityNetworks[bridge.Name] {
+			return fmt.Errorf("bridge %q: a unity bridge names a Unity network (%s)", bridge.Name, strings.Join(sortedKeys(unityNetworks), ", "))
+		}
+		if bridge.IPv4 != "" || bridge.IPv6 != "" || bridge.DHCPStart != "" || bridge.DHCPEnd != "" {
+			return fmt.Errorf("bridge %q: Unity addresses its networks itself; set the home network with config.lan", bridge.Name)
+		}
+		bridges[bridge.Name] = true
+	}
+	profiles := make(map[string]manifest.WirelessNetwork, len(spec.WirelessNetworks))
+	for _, profile := range spec.WirelessNetworks {
+		profiles[profile.Name] = profile
+	}
+	for _, radio := range svc.Radios {
+		if radio.Mode != manifest.RadioModeAP {
+			return fmt.Errorf("radio %q: only access-point radios are supported (mode ap)", radio.Name)
+		}
+		if !instanceName.MatchString(radio.Name) {
+			return fmt.Errorf("radio %q: the name must match %s, Unity's names", radio.Name, instanceName)
+		}
+		for _, vap := range radio.VAPs {
+			if vap.Slot != 0 {
+				return fmt.Errorf("radio %q: only VAP slot 0 is supported; Unity gives a radio's further SSIDs BSSIDs of its own", radio.Name)
+			}
+			if !bridges[vap.Bridge] {
+				return fmt.Errorf("radio %q: VAP bridge %q must be one of the service's bridges, named for a Unity network", radio.Name, vap.Bridge)
+			}
+			if !instanceName.MatchString(vap.Network) {
+				return fmt.Errorf("radio %q: wireless network %q must match %s, Unity's names", radio.Name, vap.Network, instanceName)
+			}
+			if profile, ok := profiles[vap.Network]; ok && securityMode(profile.Security) == "" {
+				return fmt.Errorf("radio %q: wireless network %q is %s; Unity serves only wpa2-personal and wpa3-personal", radio.Name, vap.Network, profile.Security)
+			}
+		}
+	}
 	return nil
+}
+
+// unityNetworks are the networks of the products vCPE runs: the router's.
+var unityNetworks = map[string]bool{"home": true}
+
+var instanceName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// securityMode is Unity's security mode for a vCPE wireless network's
+// security, or "" when Unity has none.
+func securityMode(security string) string {
+	switch security {
+	case manifest.WirelessWPA2Personal:
+		return "wpa2"
+	case manifest.WirelessWPA3Personal:
+		return "wpa3"
+	}
+	return ""
+}
+
+func sortedKeys(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func isPort(name string) bool {
@@ -252,6 +327,11 @@ func renderInstance(_ context.Context, input render.Input, cfg Config) (render.R
 			env = append(env, "UNITY_LAN_LEASE="+lan.LeaseTime)
 		}
 	}
+	if len(instance.Radios) > 0 {
+		// runtime-init-unity waits for the late-attached radios before it
+		// writes Unity's layers.
+		env = append(env, "VCPE_STARTUP_CONTRACT="+startupContractPath)
+	}
 	env = append(env, render.SortedEnv(cfg.Env)...)
 	return render.Result{
 		Artifacts: []render.Artifact{
@@ -269,7 +349,15 @@ func renderCompose(input render.Input, inst plan.Instance) string {
 	svc["privileged"] = true
 	svc["cap_add"] = []string{"NET_ADMIN", "NET_RAW"}
 	svc["tmpfs"] = []string{"/run"}
-	if volumes := append([]string(nil), input.Service.Volumes...); len(volumes) > 0 {
+	volumes := append([]string(nil), input.Service.Volumes...)
+	if len(inst.Radios) > 0 {
+		// The startup contract names the radios to wait for, and the wireless
+		// networks' passphrases are files (RADIO_*_PASSPHRASE_FILE), which
+		// runtime-init-unity turns into Unity's secrets.
+		volumes = append(volumes, "../startup-contracts/"+input.Service.Name+".json:"+startupContractPath+":ro")
+		volumes = append(volumes, render.SecretFileMounts(input.WirelessCredentialFiles)...)
+	}
+	if len(volumes) > 0 {
 		svc["volumes"] = volumes
 	}
 	if ports := append([]string(nil), input.Service.Ports...); len(ports) > 0 {
