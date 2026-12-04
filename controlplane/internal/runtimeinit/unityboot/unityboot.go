@@ -184,9 +184,12 @@ func (env Env) Radios() ([]Radio, error) {
 }
 
 var (
-	bands      = map[string]string{"2.4ghz": "ghz2", "5ghz": "ghz5", "6ghz": "ghz6"}
-	widths     = map[string]string{"20": "mhz20", "40": "mhz40", "80": "mhz80", "160": "mhz160", "320": "mhz320"}
-	securities = map[string]string{"wpa2-personal": "wpa2", "wpa3-personal": "wpa3"}
+	bands  = map[string]string{"2.4ghz": "ghz2", "5ghz": "ghz5", "6ghz": "ghz6"}
+	widths = map[string]string{"20": "mhz20", "40": "mhz40", "80": "mhz80", "160": "mhz160", "320": "mhz320"}
+	// wpa3-personal is Unity's wpa3-transition, the router product's own
+	// mode, as on the board: WPA3 (SAE) with WPA2 beside it, and WPA3 alone
+	// on a 6 GHz radio, which Unity applies itself.
+	securities = map[string]string{"wpa2-personal": "wpa2", "wpa3-personal": "wpa3-transition"}
 )
 
 // wifiLayer renders the radios' channels and one SSID per wireless network,

@@ -152,6 +152,29 @@ func TestBNGGoldenDHCPAndRADVD(t *testing.T) {
 	}
 }
 
+// TestBNGServesTime asserts the BNG's NTPsec configuration serves its clients:
+// pool servers when reachable, its own clock in orphan mode when not, and
+// clients may ask for time but not change the server.
+func TestBNGServesTime(t *testing.T) {
+	conf, ok := artifact(renderBNG(t), "etc/ntp.conf")
+	if !ok {
+		t.Fatal("expected etc/ntp.conf")
+	}
+	for _, frag := range []string{
+		"server 0.pool.ntp.org iburst\n",
+		"tos orphan 10 orphanwait 5\n",
+		"driftfile /var/lib/ntpsec/ntp.drift\n",
+		"restrict default kod nomodify noquery limited\n",
+	} {
+		if !strings.Contains(conf, frag) {
+			t.Fatalf("ntp.conf missing %q in:\n%s", frag, conf)
+		}
+	}
+	if strings.Contains(conf, "noserve") || strings.Contains(conf, "ignore") {
+		t.Fatalf("ntp.conf must serve its clients:\n%s", conf)
+	}
+}
+
 // TestBNGRendererUsesResolvedDevice asserts the renderer pulls addresses from
 // the typed config and interfaces, not from hardcoded customer literals. We
 // assert the device comes from the resolved interface (changing it changes the

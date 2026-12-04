@@ -44,6 +44,11 @@ var defaultLANAddress = netip.MustParsePrefix("192.168.1.1/24")
 
 var leasePattern = regexp.MustCompile(`^[1-9][0-9]*[smhd]$`)
 
+// BoardHostname is unity-image's hostname (the BSP's /etc/hostname on the
+// BPI-R4), which the container takes for parity: the runtime sets a
+// container's hostname, so the image cannot.
+const BoardHostname = "Filogic-GW"
+
 // startupContractPath is where the container finds its startup contract.
 const startupContractPath = "/etc/vcpe/startup-contract.json"
 
@@ -208,7 +213,9 @@ func securityMode(security string) string {
 	case manifest.WirelessWPA2Personal:
 		return "wpa2"
 	case manifest.WirelessWPA3Personal:
-		return "wpa3"
+		// The router product's own mode, as on the board: WPA3 with WPA2
+		// beside it (WPA3 alone on 6 GHz, which Unity applies itself).
+		return "wpa3-transition"
 	}
 	return ""
 }
@@ -349,6 +356,7 @@ func renderCompose(input render.Input, inst plan.Instance) string {
 	svc["privileged"] = true
 	svc["cap_add"] = []string{"NET_ADMIN", "NET_RAW"}
 	svc["tmpfs"] = []string{"/run"}
+	svc["hostname"] = BoardHostname
 	// systemd is PID 1, as on the board: with a terminal it has a console
 	// (/dev/console), its boot and unityd's output (unityd.service's console
 	// output) reach the container's log, as the board's serial console does.

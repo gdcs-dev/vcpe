@@ -245,7 +245,7 @@ func TestMakePlanRadios(t *testing.T) {
 		"[wifi.radio.ap24]\nchannel = 1\nwidth = \"mhz20\"\n" +
 		"[wifi.radio.ap5]\nchannel = 36\nwidth = \"mhz20\"\n" +
 		"[wifi.ssid.home]\nname = \"vcpe-unity\"\nnetwork = \"home\"\nradios = [\"ap24\", \"ap5\"]\n" +
-		"security = { mode = \"wpa3\", passphrase = { secret = \"wifi/home\" } }\n"
+		"security = { mode = \"wpa3-transition\", passphrase = { secret = \"wifi/home\" } }\n"
 	if plan.WifiLayer != want {
 		t.Errorf("WifiLayer =\n%s\nwant\n%s", plan.WifiLayer, want)
 	}

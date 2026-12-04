@@ -80,13 +80,20 @@ podman exec "$client" ping -c 2 -W 2 10.7.221.1 >/dev/null || {
     echo 'unity gateway smoke: the client cannot reach the BNG through Unity' >&2
     exit 1
 }
-for radio in ap24 ap5 ap6; do
+for radio in radio0 radio1 radio2; do
     podman exec "$unity" unity --socket /run/unity/api.sock get wifi.bss "home.$radio" | grep -q 'state: up' || {
         echo "unity gateway smoke: Unity's $radio BSS is not up" >&2
         exit 1
     }
 done
 wait_for 'unity healthy in vcpe status' sh -c "'$vcpe_bin' status --name $name | grep -q 'health unity/0: healthy'"
+# As on the board: Unity takes its time from the BNG's NTP server (DHCP option
+# 42) and raises no health signal, its three lan ports all present.
+wait_for "Unity's time from the BNG" sh -c "! podman exec $unity unity --socket /run/unity/api.sock get core.health | grep -q 'code: '"
+[[ "$(podman exec "$unity" hostname)" == Filogic-GW ]] || {
+    echo "unity gateway smoke: the hostname is not the board's (Filogic-GW)" >&2
+    exit 1
+}
 
 # Nothing was renamed: Podman's names are what Unity's ports match.
 podman exec "$unity" cat /run/vcpe/unity-layers/020-board-vcpe.toml | grep -q 'port.wan.match = { ifname = "eth'

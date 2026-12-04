@@ -27,9 +27,14 @@ spec:
         cidr: 10.7.220.0/24
         gateway: 10.7.220.1
         pool: { start: 10.7.220.10, end: 10.7.220.250 }
-    # Unity's lan port: Unity bridges it into its home network, with the
-    # radios' SSID, and serves its DHCP and DNS. Attach a wired client here.
+    # Unity's lan ports, as the BPI-R4's three: Unity bridges them into its
+    # home network, with the radios' SSID, and serves its DHCP and DNS. Attach
+    # a wired client to one.
     - role: lan-p1
+      ipamDriver: none
+    - role: lan-p2
+      ipamDriver: none
+    - role: lan-p3
       ipamDriver: none
   # Unity's radios are vCPE's mac80211_hwsim radios on these media, attached
   # to the unity container after it starts.
@@ -37,9 +42,10 @@ spec:
     - { name: rf24, band: 2.4ghz, channel: 1, widthMHz: 20 }
     - { name: rf5, band: 5ghz, channel: 36, widthMHz: 20 }
     - { name: rf6, band: 6ghz, channel: 5, widthMHz: 20 }
-  # WPA3: 6 GHz admits nothing else (Unity serves it WPA3 alone).
+  # The router product's SSID, as on the board: wpa3-personal is Unity's
+  # wpa3-transition (WPA3 with WPA2 beside it), WPA3 alone on 6 GHz.
   wirelessNetworks:
-    - { name: home, ssid: vcpe-unity, security: wpa3-personal, passphraseSecretRef: unity-wifi }
+    - { name: home, ssid: Unity, security: wpa3-personal, passphraseSecretRef: unity-wifi }
   secrets:
     - name: unity-wifi
       provider: literal
@@ -65,6 +71,9 @@ spec:
                 - { start: 10.7.220.100, end: 10.7.220.200 }
               options:
                 routers: 10.7.220.1
+                # The BNG's time server (DHCP option 42), as an ISP names
+                # one: Unity takes its time from it (time.from_upstream).
+                ntp-servers: 10.7.220.1
               leaseSeconds: 3600
     # Unity: each interface's device names the Unity port it is (wan, lan1 to
     # lan3). The image is built locally on localhost/unity-base and is never
@@ -81,24 +90,27 @@ spec:
       interfaces:
         - { role: wan, device: wan, defaultRoute: true }
         - { role: lan-p1, device: lan1 }
+        - { role: lan-p2, device: lan2 }
+        - { role: lan-p3, device: lan3 }
       # A bridge names a Unity network: home, the router's. Each radio serves
-      # one SSID (VAP slot 0) on it, its BSSID the radio's own MAC.
+      # one SSID (VAP slot 0) on it, its BSSID the radio's own MAC. The radios
+      # have the BPI-R4's names (radio0 2.4 GHz, radio1 5 GHz, radio2 6 GHz).
       bridges:
         - { name: home }
       radios:
-        - name: ap24
+        - name: radio0
           medium: rf24
           device: wlan0
           mode: ap
           vaps:
             - { slot: 0, network: home, bridge: home }
-        - name: ap5
+        - name: radio1
           medium: rf5
           device: wlan1
           mode: ap
           vaps:
             - { slot: 0, network: home, bridge: home }
-        - name: ap6
+        - name: radio2
           medium: rf6
           device: wlan2
           mode: ap

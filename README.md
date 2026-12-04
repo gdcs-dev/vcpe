@@ -234,10 +234,11 @@ as a production deployment pattern.
 address from the BNG by DHCP, and it bridges its lan ports into its home
 network, which it serves with DHCP and DNS (192.168.1.1/24, pool
 .100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG and
-Unity with a 2.4 GHz, a 5 GHz and a 6 GHz radio serving one WPA3 SSID on its
-home network, and a client that joins it on the 5 GHz radio (its `medium`
-picks the radio). Unity's `lan1` port is on the same network, for a wired
-client.
+Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
+`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), its hostname
+`Filogic-GW`, and its time from the BNG, whose DHCP names its NTP server
+(`ntp-servers`, option 42). A client joins the SSID on the 5 GHz radio (its
+`medium` picks the radio); a wired one may join any lan port.
 
 The image is built locally and never published. Its base is meta-unity's
 `unity-container-image`, built in the `builder-20.04` container and imported
@@ -289,7 +290,9 @@ changes. `vcpe stamp` and `vcpe release` leave `localhost/` images alone.
   Unity network its clients join, declared in the service's `bridges` (only
   `home`, the router's), and its wireless network must be `wpa2-personal` or
   `wpa3-personal` (Unity serves no open network; on a 6 GHz radio, only
-  `wpa3-personal`). The passphrase becomes
+  `wpa3-personal`). `wpa3-personal` is Unity's `wpa3-transition`, the router
+  product's mode as on the board: WPA3 with WPA2 beside it, WPA3 alone on
+  6 GHz. The passphrase becomes
   Unity's secret `wifi/<network>`. Clients are `generic-container` station
   radios on the same medium and wireless network, as with the gateway.
 
