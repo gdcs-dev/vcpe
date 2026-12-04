@@ -417,3 +417,40 @@ func TestLayersAreTOML(t *testing.T) {
 		}
 	}
 }
+
+func TestWebUnit(t *testing.T) {
+	unit := WebUnit("/usr/bin/unity-web", 9090)
+	for _, want := range []string{
+		"NetworkNamespacePath=/run/netns/vcpe-health\n",
+		"ExecStart=/usr/bin/unity-web --socket /run/unity/api.sock --listen 0.0.0.0:9090\n",
+		"After=unityd.service\n",
+		"Restart=always\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
+	}
+	dir := t.TempDir()
+	if err := WriteUnit(dir, WebUnitName, unit); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, WebUnitName)); string(got) != unit {
+		t.Errorf("unit file = %q", got)
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "multi-user.target.wants", WebUnitName)); err != nil || target != "../"+WebUnitName {
+		t.Errorf("wants link = %q, %v", target, err)
+	}
+}
+
+func TestWebPort(t *testing.T) {
+	for value, want := range map[string]int{"": 0, "9090": 9090, "1": 1, "65535": 65535} {
+		if got, err := WebPort(value); err != nil || got != want {
+			t.Errorf("WebPort(%q) = %d, %v; want %d", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"0", "65536", "http", "-1"} {
+		if _, err := WebPort(value); err == nil {
+			t.Errorf("WebPort(%q): no error", value)
+		}
+	}
+}
