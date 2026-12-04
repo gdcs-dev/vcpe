@@ -1,139 +1,134 @@
 apiVersion: vcpe.dev/v1
 kind: Deployment
 metadata:
-  name: unity
-  labels:
-    environment: development
-  annotations:
-    description: >-
-      Unity's home router (unityd) as the gateway: its wan leases from the BNG,
-      and it serves one WPA3 SSID on a 2.4 GHz, a 5 GHz and a 6 GHz radio, on
-      its home network. A Wi-Fi client on the 5 GHz radio leases from Unity
-      and reaches the BNG through it. Needs the local image base,
-      localhost/unity-base:latest, and vCPE's radio manager (README, "Unity
-      Gateway").
+    name: unity
+    labels:
+        environment: development
+    annotations:
+        description: >-
+            Unity's home router (unityd) as the gateway: its wan leases from the BNG, and it serves one WPA3 SSID on a 2.4 GHz, a 5 GHz and a 6 GHz radio, on its home network. A Wi-Fi client on the 5 GHz radio leases from Unity and reaches the BNG through it. Needs the local image base, localhost/unity-base:latest, and vCPE's radio manager (README, "Unity Gateway").
 spec:
-  networks:
-    - role: mgmt
-      ipv4:
-        cidr: 10.10.40.0/24
-        gateway: 10.10.40.1
-        pool: { start: 10.10.40.10, end: 10.10.40.250 }
-    - role: wan
-      nat: true
-      firewall: true
-      ipamDriver: none
-      ipv4:
-        cidr: 10.7.220.0/24
-        gateway: 10.7.220.1
-        pool: { start: 10.7.220.10, end: 10.7.220.250 }
-    # Unity's lan ports, as the BPI-R4's three: Unity bridges them into its
-    # home network, with the radios' SSID, and serves its DHCP and DNS. Attach
-    # a wired client to one.
-    - role: lan-p1
-      ipamDriver: none
-    - role: lan-p2
-      ipamDriver: none
-    - role: lan-p3
-      ipamDriver: none
-  # Unity's radios are vCPE's mac80211_hwsim radios on these media, attached
-  # to the unity container after it starts.
-  wirelessMedia:
-    - { name: rf24, band: 2.4ghz, channel: 1, widthMHz: 20 }
-    - { name: rf5, band: 5ghz, channel: 36, widthMHz: 20 }
-    - { name: rf6, band: 6ghz, channel: 5, widthMHz: 20 }
-  # The router product's SSID, as on the board: wpa3-personal is Unity's
-  # wpa3-transition (WPA3 with WPA2 beside it), WPA3 alone on 6 GHz.
-  wirelessNetworks:
-    - { name: home, ssid: Unity, security: wpa3-personal, passphraseSecretRef: unity-wifi }
-  secrets:
-    - name: unity-wifi
-      provider: literal
-      value: vcpe-development-only
-  services:
-    - name: bng
-      type: bng
-      replicas: 1
-      image:
-        repository: ghcr.io/gdcs-dev/bng
-        tag: dev
-        pullPolicy: always-pull
-        buildContext: services/bng
-      interfaces:
-        - { role: mgmt, device: mgmt0 }
-        - { role: wan, device: wan0, defaultRoute: true, ipv4: 10.7.220.1, addressing: static }
-      config:
-        access:
-          - role: wan
-            dhcp4:
-              subnet: 10.7.220.0/24
-              ranges:
-                - { start: 10.7.220.100, end: 10.7.220.200 }
-              options:
-                routers: 10.7.220.1
-                # The BNG's time server (DHCP option 42), as an ISP names
-                # one: Unity takes its time from it (time.from_upstream).
-                ntp-servers: 10.7.220.1
-              leaseSeconds: 3600
-    # Unity: each interface's device names the Unity port it is (wan, lan1 to
-    # lan3). The image is built from services/unity on localhost/unity-base,
-    # meta-unity's image imported into Podman, as the XB10's is on
-    # localhost/xb10-dev.
-    - name: unity
-      type: unity
-      replicas: 1
-      image:
-        repository: ghcr.io/gdcs-dev/unity
-        tag: dev
-        pullPolicy: always-pull
-        buildContext: services/unity
-        platforms: [linux/arm64]
-      interfaces:
-        - { role: wan, device: wan, defaultRoute: true }
-        - { role: lan-p1, device: lan1 }
-        - { role: lan-p2, device: lan2 }
-        - { role: lan-p3, device: lan3 }
-      # A bridge names a Unity network: home, the router's. Each radio serves
-      # one SSID (VAP slot 0) on it, its BSSID the radio's own MAC. The radios
-      # have the BPI-R4's names (radio0 2.4 GHz, radio1 5 GHz, radio2 6 GHz).
-      bridges:
-        - { name: home }
-      radios:
-        - name: radio0
-          medium: rf24
-          device: wlan0
-          mode: ap
-          vaps:
-            - { slot: 0, network: home, bridge: home }
-        - name: radio1
-          medium: rf5
-          device: wlan1
-          mode: ap
-          vaps:
-            - { slot: 0, network: home, bridge: home }
-        - name: radio2
-          medium: rf6
-          device: wlan2
-          mode: ap
-          vaps:
-            - { slot: 0, network: home, bridge: home }
-      # Optional: Unity's home network, in place of 192.168.1.1/24 with the
-      # pool .100-.249.
-      # config:
-      #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
-      dependsOn: [bng]
-    # The client joins Unity's SSID on the 5 GHz radio (rf5) and leases from
-    # Unity. Change its medium to rf24 or rf6 for the other radios.
-    - name: client
-      type: generic-container
-      replicas: 1
-      image:
-        repository: ghcr.io/gdcs-dev/client
-        tag: dev
-        pullPolicy: always-pull
-        buildContext: services/client
-      radios:
-        - { name: wifi, medium: rf5, network: home, device: wlan0, mode: station, addressing: dhcp, defaultRoute: true }
-      config:
-        command: ["/usr/local/bin/client"]
-      dependsOn: [unity]
+    networks:
+        - role: mgmt
+          ipv4:
+            cidr: 10.10.40.0/24
+            gateway: 10.10.40.1
+            pool: {start: 10.10.40.10, end: 10.10.40.250}
+        - role: wan
+          nat: true
+          firewall: true
+          ipamDriver: none
+          ipv4:
+            cidr: 10.7.220.0/24
+            gateway: 10.7.220.1
+            pool: {start: 10.7.220.10, end: 10.7.220.250}
+        # Unity's lan ports, as the BPI-R4's three: Unity bridges them into its
+        # home network, with the radios' SSID, and serves its DHCP and DNS. Attach
+        # a wired client to one.
+        - role: lan-p1
+          ipamDriver: none
+        - role: lan-p2
+          ipamDriver: none
+        - role: lan-p3
+          ipamDriver: none
+    # Unity's radios are vCPE's mac80211_hwsim radios on these media, attached
+    # to the unity container after it starts.
+    wirelessMedia:
+        - {name: rf24, band: 2.4ghz, channel: 1, widthMHz: 20}
+        - {name: rf5, band: 5ghz, channel: 36, widthMHz: 20}
+        - {name: rf6, band: 6ghz, channel: 5, widthMHz: 20}
+    # The router product's SSID, as on the board: wpa3-personal is Unity's
+    # wpa3-transition (WPA3 with WPA2 beside it), WPA3 alone on 6 GHz.
+    wirelessNetworks:
+        - {name: home, ssid: Unity, security: wpa3-personal, passphraseSecretRef: unity-wifi}
+    secrets:
+        - name: unity-wifi
+          provider: literal
+          value: vcpe-development-only
+    services:
+        - name: bng
+          type: bng
+          replicas: 1
+          image:
+            repository: ghcr.io/gdcs-dev/bng
+            tag: v0.3.5
+            pullPolicy: always-pull
+            buildContext: services/bng
+          interfaces:
+            - {role: mgmt, device: mgmt0}
+            - {role: wan, device: wan0, defaultRoute: true, ipv4: 10.7.220.1, addressing: static}
+          config:
+            access:
+                - role: wan
+                  dhcp4:
+                    subnet: 10.7.220.0/24
+                    ranges:
+                        - {start: 10.7.220.100, end: 10.7.220.200}
+                    options:
+                        routers: 10.7.220.1
+                        # The BNG's time server (DHCP option 42), as an ISP names
+                        # one: Unity takes its time from it (time.from_upstream).
+                        ntp-servers: 10.7.220.1
+                    leaseSeconds: 3600
+        # Unity: each interface's device names the Unity port it is (wan, lan1 to
+        # lan3). The image is built from services/unity on localhost/unity-base,
+        # meta-unity's image imported into Podman, as the XB10's is on
+        # localhost/xb10-dev.
+        - name: unity
+          type: unity
+          replicas: 1
+          image:
+            repository: ghcr.io/gdcs-dev/unity
+            tag: v0.3.5
+            pullPolicy: always-pull
+            buildContext: services/unity
+            platforms: [linux/arm64]
+          interfaces:
+            - {role: wan, device: wan, defaultRoute: true}
+            - {role: lan-p1, device: lan1}
+            - {role: lan-p2, device: lan2}
+            - {role: lan-p3, device: lan3}
+          # A bridge names a Unity network: home, the router's. Each radio serves
+          # one SSID (VAP slot 0) on it, its BSSID the radio's own MAC. The radios
+          # have the BPI-R4's names (radio0 2.4 GHz, radio1 5 GHz, radio2 6 GHz).
+          bridges:
+            - {name: home}
+          radios:
+            - name: radio0
+              medium: rf24
+              device: wlan0
+              mode: ap
+              vaps:
+                - {slot: 0, network: home, bridge: home}
+            - name: radio1
+              medium: rf5
+              device: wlan1
+              mode: ap
+              vaps:
+                - {slot: 0, network: home, bridge: home}
+            - name: radio2
+              medium: rf6
+              device: wlan2
+              mode: ap
+              vaps:
+                - {slot: 0, network: home, bridge: home}
+          # Optional: Unity's home network, in place of 192.168.1.1/24 with the
+          # pool .100-.249.
+          # config:
+          #   lan: { ipv4: 192.168.10.1/24, dhcpStart: 192.168.10.100, dhcpEnd: 192.168.10.199, leaseTime: 12h }
+          dependsOn: [bng]
+        # The client joins Unity's SSID on the 5 GHz radio (rf5) and leases from
+        # Unity. Change its medium to rf24 or rf6 for the other radios.
+        - name: client
+          type: generic-container
+          replicas: 1
+          image:
+            repository: ghcr.io/gdcs-dev/client
+            tag: v0.3.5
+            pullPolicy: always-pull
+            buildContext: services/client
+          radios:
+            - {name: wifi, medium: rf5, network: home, device: wlan0, mode: station, addressing: dhcp, defaultRoute: true}
+          config:
+            command: ["/usr/local/bin/client"]
+          dependsOn: [unity]
