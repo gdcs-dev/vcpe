@@ -9,6 +9,7 @@ import (
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/gateway"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/genericcontainer"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/oktopus"
+	"github.com/gdcs-dev/vcpe/controlplane/internal/types/unity"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/webconfig"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/webpa"
 	"github.com/gdcs-dev/vcpe/controlplane/internal/types/xb10"
@@ -30,6 +31,7 @@ func Register() {
 	diagnostic.Register(diagnostic.NewCPEWebPACallbackProvider("gateway"))
 	diagnostic.Register(diagnostic.NewParodusClientsProvider("gateway"))
 	oktopus.Register()
+	unity.Register()
 	webconfig.Register()
 	webpa.Register()
 	diagnostic.Register(diagnostic.NewArgusWebhooksProvider())

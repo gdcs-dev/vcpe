@@ -32,6 +32,9 @@ func TestBuiltInMetadata(t *testing.T) {
 		defaultImage string
 		roles        []typeregistry.RoleRequirement
 		renderer     string
+		// accepts is an interface the type's ValidateInterfaces accepts; the
+		// zero value means a bare mgmt interface.
+		accepts manifest.Interface
 	}{
 		{
 			name:         "bng",
@@ -74,6 +77,17 @@ func TestBuiltInMetadata(t *testing.T) {
 			description: "Oktopus USP controller — cloud-native device management platform",
 			roles:       []typeregistry.RoleRequirement{{Role: "mgmt", Required: true}},
 			renderer:    "oktopus-renderer",
+		},
+		{
+			name:         "unity",
+			health:       typeregistry.HealthBehavior{Mode: typeregistry.HealthModeCurated, ContainerPort: 9878},
+			imagePolicy:  "build",
+			description:  "Unity home router (unityd) as a gateway",
+			defaultImage: "ghcr.io/gdcs-dev/unity",
+			roles:        []typeregistry.RoleRequirement{{Role: "wan"}, {Role: "lan-p1"}},
+			renderer:     "unity-renderer",
+			// A unity interface's device names a Unity port, and wan is required.
+			accepts: manifest.Interface{Role: "wan", Device: "wan"},
 		},
 		{
 			name:         "webconfig",
@@ -130,8 +144,12 @@ func TestBuiltInMetadata(t *testing.T) {
 			if got := registered.Renderer().Name(); got != testCase.renderer {
 				t.Errorf("Renderer().Name() = %q, want %q", got, testCase.renderer)
 			}
-			if err := registered.ValidateInterfaces([]manifest.Interface{{Role: "mgmt"}}); err != nil {
-				t.Errorf("ValidateInterfaces() error = %v, want nil", err)
+			accepted := testCase.accepts
+			if accepted.Role == "" {
+				accepted = manifest.Interface{Role: "mgmt"}
+			}
+			if err := registered.ValidateInterfaces([]manifest.Interface{accepted}); err != nil {
+				t.Errorf("ValidateInterfaces(%+v) error = %v, want nil", accepted, err)
 			}
 		})
 	}

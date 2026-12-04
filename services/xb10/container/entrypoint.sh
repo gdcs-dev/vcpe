@@ -52,7 +52,7 @@ move_health_interface() {
 }
 
 preserve_health_default_route() {
-    health_default=$(ip route show default dev vcpe-health0 2>/dev/null | head -1)
+    health_default=$(ip route show default dev vcpe-health0 2>/dev/null | head -n 1)
     [ -n "$health_default" ] || return 0
     health_gateway=$(printf '%s\n' "$health_default" | awk '{print $3}')
     health_ip=$(ip -4 -o addr show vcpe-health0 | awk '{print $4}' | cut -d/ -f1)

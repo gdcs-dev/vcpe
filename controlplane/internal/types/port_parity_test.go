@@ -16,7 +16,7 @@ import (
 
 func TestRendererArtifactInventory(t *testing.T) {
 	types.Register()
-	for _, typeName := range []string{"bng", "event-sink", "gateway", "generic-container", "oktopus", "webpa", "xb10"} {
+	for _, typeName := range []string{"bng", "event-sink", "gateway", "generic-container", "oktopus", "unity", "webpa", "xb10"} {
 		t.Run(typeName, func(t *testing.T) {
 			registered, ok := typeregistry.Lookup(typeName)
 			if !ok {
@@ -91,7 +91,7 @@ func artifactKeys(artifacts map[string]string) []string {
 
 func TestRenderersPreserveManifestPorts(t *testing.T) {
 	types.Register()
-	for _, typeName := range []string{"bng", "event-sink", "gateway", "generic-container", "oktopus", "webpa", "xb10"} {
+	for _, typeName := range []string{"bng", "event-sink", "gateway", "generic-container", "oktopus", "unity", "webpa", "xb10"} {
 		t.Run(typeName, func(t *testing.T) {
 			registered, ok := typeregistry.Lookup(typeName)
 			if !ok {
@@ -144,6 +144,7 @@ func TestRendererComposeSemantics(t *testing.T) {
 		{typeName: "gateway", pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
 		{typeName: "generic-container", externalName: "${IFACE_MGMT_NETWORK}", containerName: "edge-service-%d", hostname: "service-%d"},
 		{typeName: "oktopus", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
+		{typeName: "unity", healthContainerPort: 9878, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "Filogic-GW"},
 		{typeName: "webpa", healthContainerPort: 9878, pinsIPv4: true, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
 		{typeName: "xb10", healthContainerPort: 9878, pinsMAC: true, externalName: "edge-mgmt", containerName: "edge-service-%d", hostname: "service-%d"},
 	}
@@ -185,7 +186,11 @@ func TestRendererComposeSemantics(t *testing.T) {
 				if want := fmt.Sprintf(testCase.containerName, index); workload["container_name"] != want {
 					t.Errorf("container_name = %#v, want %q", workload["container_name"], want)
 				}
-				if want := fmt.Sprintf(testCase.hostname, index); workload["hostname"] != want {
+				want := testCase.hostname
+				if strings.Contains(want, "%d") {
+					want = fmt.Sprintf(want, index)
+				}
+				if workload["hostname"] != want {
 					t.Errorf("hostname = %#v, want %q", workload["hostname"], want)
 				}
 				if !containsComposeValue(workload["ports"], "18080:8080") {

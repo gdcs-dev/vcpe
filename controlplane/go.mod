@@ -3,6 +3,7 @@ module github.com/gdcs-dev/vcpe/controlplane
 go 1.25.0
 
 require (
+	github.com/pelletier/go-toml/v2 v2.0.8
 	github.com/xmidt-org/ancla v0.3.12
 	github.com/xmidt-org/argus v0.9.10
 	github.com/xmidt-org/wrp-go/v3 v3.1.6
@@ -48,7 +49,6 @@ require (
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/openzipkin/zipkin-go v0.4.1 // indirect
-	github.com/pelletier/go-toml/v2 v2.0.8 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/prometheus/client_golang v1.17.0 // indirect

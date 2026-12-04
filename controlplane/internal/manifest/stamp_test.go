@@ -27,6 +27,13 @@ spec:
       image:
         repository: docker.io/library/alpine
         tag: "3.19"
+    - name: local
+      type: generic-container
+      image:
+        repository: localhost/example
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/unity
 `
 
 	tmp := filepath.Join(t.TempDir(), "test.yaml")
@@ -57,6 +64,12 @@ spec:
 	// Third-party (no buildContext) tag must be unchanged.
 	if !strings.Contains(s, `tag: "3.19"`) && !strings.Contains(s, "tag: 3.19") {
 		t.Errorf("expected third-party tag 3.19 to be unchanged in output:\n%s", s)
+	}
+
+	// A local-only image (localhost/...) keeps its tag and pull policy, even
+	// with a buildContext: it is never published.
+	if !strings.Contains(s, "tag: dev") || !strings.Contains(s, "pullPolicy: build-if-missing") {
+		t.Errorf("expected the localhost/example image to keep tag dev and build-if-missing:\n%s", s)
 	}
 
 	// The leading comment must be preserved.

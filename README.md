@@ -139,7 +139,8 @@ before apply.
 | `webpa` | WebPA / WebConfig device-management server |
 | `webconfig` | Development-only WebConfig server for Gateway's bundled `webcfg` client |
 | `event-sink` | XMiDT webhook consumer; logs matching WRP events as structured JSON |
-| `xb10` | XB10 CPE simulator |
+| `xb10` | XB10 CPE simulator (meta-rdk-container's RDK-B simulator), on a locally imported base (§ XB10) |
+| `unity` | Unity home router (`unityd`) as a gateway, on a locally imported base (§ Unity Gateway) |
 | `oktopus` | Oktopus USP controller |
 | `generic-container` | Arbitrary container with configurable command |
 
@@ -220,12 +221,110 @@ PKI made by `scripts/make-dev-pki`: a throwaway CA (its key is discarded), a
 server certificate for `webconfig`/`xconfwebconfig` in
 `services/webconfig/container/pki/`, and a gateway client certificate
 (PKCS#12, password `vcpe-development-only`) in
-`services/xb10/container/pki/`, which the meta-rdk-container XB10 simulator
+`services/xb10/container/pki/`, which the xb10 image (`services/xb10`)
 installs as its device certificate. Rerunning the script replaces all of
 them; both images must then be rebuilt. None of it is a real certificate.
 
 It is only for isolated local development and testing; it MUST NOT be used
 as a production deployment pattern.
+
+### XB10
+
+`xb10` runs meta-rdk-container's RDK-B simulator. Its image is
+`ghcr.io/gdcs-dev/xb10`, built from `services/xb10/Containerfile` on a local
+base, `localhost/rdkb-sim-dev:latest`: the simulator with its SDK, which
+meta-rdk-container's `scripts/build-dev-image.sh` makes in Podman from the
+image built in the `builder-20.04` container (its README, "Dev image"). The Containerfile adds vCPE's runtime pieces and points WebPA,
+WebConfig and XConf at vCPE's services, with the development PKI above as the
+device certificate. `vcpe up --manifest manifests/dev/xb10.yaml` builds the
+image when it is missing; `manifests/xb10.yaml` pulls a released one.
+meta-rdk-container's `scripts/build-vcpe-image.sh` builds the same
+Containerfile on another base (`BASE_IMAGE`), such as the plain simulator.
+`services/xb10/Containerfile.xb10` is the image on the real XB10 firmware
+(`localhost/xb10-dev:latest`) that came before it; no manifest builds it.
+
+The image is released like the others; release with `--backend podman`,
+where its base is (the default backend, docker, has none).
+
+### Unity Gateway
+
+`unity` runs Unity's home router, `unityd`, as a gateway: its `wan` leases an
+address from the BNG by DHCP, and it bridges its lan ports into its home
+network, which it serves with DHCP and DNS (192.168.1.1/24, pool
+.100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG and
+Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
+`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), its hostname
+`Filogic-GW`, and its time from the BNG, whose DHCP names its NTP server
+(`ntp-servers`, option 42). A client joins the SSID on the 5 GHz radio (its
+`medium` picks the radio); a wired one may join any lan port.
+
+The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
+`services/unity`. Its base, like the XB10's (`localhost/rdkb-sim-dev`), is local:
+meta-unity's `unity-container-image`, built in the `builder-20.04` container
+and imported into Podman as `localhost/unity-base:latest`:
+
+```bash
+podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/bpi && source openembedded-core/oe-init-build-env build-bananapi4-rdk-broadband >/dev/null && bitbake unity-container-image'
+podman exec builder-20.04 cat /home/stepherg/projects/bpi/meta-unity/scripts/podman-import.sh | sh
+vcpe up --manifest manifests/dev/unity.yaml
+```
+
+`vcpe up` builds `ghcr.io/gdcs-dev/unity:dev` from `services/unity` when it is
+missing; remove that image to rebuild it after the base or `services/unity`
+changes. `manifests/unity.yaml` is the same deployment with every image pulled
+(`always-pull`, which pulls even when the image is already local), as
+`manifests/xb10.yaml` is the XB10's: it needs no base, once the image is
+published.
+
+The image is released like the others: `vcpe stamp` pins its tag, and
+`vcpe release` (or `vcpe push`) builds and pushes it. As with the XB10, the
+base must be in the image store of the backend that builds it: it is imported
+into Podman, so release with `--backend podman` (the default, docker, has no
+`localhost/unity-base`). The image holds Unity's binaries, whose recipe is
+`LICENSE = "CLOSED"`: check the `ghcr.io/gdcs-dev/unity` package's visibility
+before anyone outside the organization can pull it.
+
+- **Interfaces:** each interface's `device` names the Unity port it is: one
+  `wan` (DHCP, `defaultRoute`) and up to three of `lan1` to `lan3`. Every
+  network it attaches to must be `ipamDriver: none`; Unity addresses its own
+  interfaces. Nothing is renamed in the container (netavark removes each
+  interface by the name it gave it): `runtime-init-unity` finds each by MAC
+  and writes a layer pointing Unity's port at it.
+- **Config:** `product` (only `router`, the default, for now; the image holds
+  Unity's other products for later roles), `lan` (`ipv4`, `dhcpStart`,
+  `dhcpEnd`, `leaseTime`: the home network in place of Unity's default) and
+  `env` (e.g. `UNITY_LOG: debug`).
+- **systemd:** the container runs as the BPI-R4 does: systemd is PID 1 and
+  runs `unityd` under `unityd.service`, with bash, busybox's syslog and the
+  journal (the units that would act on the Podman machine are masked in the
+  image). `runtime-init-unity` prepares the container, then hands PID 1 to
+  `/sbin/init`; `unityd.service` takes vCPE's layers and secrets from
+  `UNITY_ARGS`. The container has a terminal, so `podman logs` is systemd's
+  console, boot and `unityd`'s output, as the board's serial console is.
+  `podman exec -it unity-unity-1 bash`, `systemctl status unityd`,
+  `journalctl -u unityd`.
+- **Health:** Unity's firewall drops input on interfaces it does not manage,
+  so the health network is given to a network namespace of its own,
+  `vcpe-health` (an ipvlan of the health interface), where `vcpe-healthd`
+  serves as `vcpe-healthd.service` (`NetworkNamespacePath=`). Its checks ask `unityd` over its socket: `unityd`, `config` (no
+  configuration signal raised, such as a rejected layer), `upstream` (the wan
+  holds a lease), `home`, and `wifi` (every BSS up) with radios. Inside the
+  container, `unity --socket /run/unity/api.sock get model.upstream wan` shows
+  the wan, and `get wifi.bss` and `get wifi.station` the Wi-Fi.
+- **Wi-Fi:** `radios` are access points on vCPE's hwsim radios, which vCPE
+  attaches after the container starts; `runtime-init-unity` waits for them
+  (the startup contract), then points Unity's radios at them and writes their
+  channels and SSIDs as a layer of Unity's. Each radio serves one SSID, in VAP
+  slot 0: its BSSID is the radio's MAC, the one vCPE's clients expect (Unity
+  would give further SSIDs BSSIDs of its own). The VAP's `bridge` names the
+  Unity network its clients join, declared in the service's `bridges` (only
+  `home`, the router's), and its wireless network must be `wpa2-personal` or
+  `wpa3-personal` (Unity serves no open network; on a 6 GHz radio, only
+  `wpa3-personal`). `wpa3-personal` is Unity's `wpa3-transition`, the router
+  product's mode as on the board: WPA3 with WPA2 beside it, WPA3 alone on
+  6 GHz. The passphrase becomes
+  Unity's secret `wifi/<network>`. Clients are `generic-container` station
+  radios on the same medium and wireless network, as with the gateway.
 
 ## Network Fields
 
