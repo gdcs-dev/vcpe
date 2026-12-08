@@ -1,0 +1,60 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# The isp-lab sidecar's entrypoint: the rig ISP's lab services in a BNG
+# instance's network namespace (BNG config.lab; openspec add-isp-lab), each
+# only when isp-lab.env turns it on:
+#   LAB_IPERF3=1     iperf3's server on $LAB_ADDR:5201
+#   LAB_WEBFAULTS=1  services.py: sN.test at 10.42.1.N:443, DNS on .53/.54
+#   LAB_WAG=1        wag.sh: the hotspot's WAG toward $WAG_PEER
+#   LAB_DIAG_PORT=P  ctl.sh on $LAB_MGMT_ADDR:P, which the BNG publishes
+# It waits for the BNG to put $LAB_ADDR on $LAB_DEV, then stays in the
+# foreground while its services run.
+
+say() { echo "isp-lab $*"; }
+ENV=/runtime-config/etc/isp-lab.env
+[ -f "$ENV" ] || { say "FAILED: no $ENV"; exit 1; }
+set -a
+. "$ENV"
+set +a
+D=/usr/share/isp-lab
+mkdir -p /run/isp-lab
+
+i=0
+until ip -4 addr show dev "$LAB_DEV" 2>/dev/null | grep -q "inet $LAB_ADDR/"; do
+    i=$((i + 1))
+    [ "$i" -le 120 ] || { say "FAILED: $LAB_DEV has no $LAB_ADDR after 120 s"; exit 1; }
+    sleep 1
+done
+say "the BNG's $LAB_DEV has $LAB_ADDR"
+
+if [ "$LAB_IPERF3" = 1 ]; then
+    iperf3 -s -B "$LAB_ADDR" >/tmp/iperf3.log 2>&1 &
+    say "iperf3 on $LAB_ADDR:5201"
+fi
+
+if [ "$LAB_WEBFAULTS" = 1 ]; then
+    # A certificate for *.test made here, never shipped: the services'
+    # clients time the handshake and don't check it.
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -days 3650 -subj /CN=svc.test -addext subjectAltName=DNS:*.test \
+        -keyout /run/isp-lab/svc.key -out /run/isp-lab/svc.crt 2>/dev/null \
+        || say "FAILED: openssl"
+    cat /run/isp-lab/svc.crt /run/isp-lab/svc.key > /run/isp-lab/svc.pem
+    # A restarted sidecar finds the last one's qdisc and table: start clean.
+    tc qdisc del dev "$LAB_DEV" root 2>/dev/null
+    nft delete table ip svc 2>/dev/null
+    LAB_PEM=/run/isp-lab/svc.pem python3 "$D/services.py" serve &
+fi
+
+if [ "$LAB_WAG" = 1 ]; then
+    sh "$D/wag.sh"
+fi
+
+if [ -n "${LAB_DIAG_PORT:-}" ] && [ -n "${LAB_MGMT_ADDR:-}" ]; then
+    socat TCP-LISTEN:"$LAB_DIAG_PORT",bind="$LAB_MGMT_ADDR",reuseaddr,fork EXEC:"sh $D/ctl.sh" &
+    say "diagnostics on $LAB_MGMT_ADDR:$LAB_DIAG_PORT"
+fi
+
+say "up"
+wait

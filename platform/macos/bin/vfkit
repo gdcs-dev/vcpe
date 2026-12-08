@@ -1,0 +1,20 @@
+#!/bin/sh
+# vfkit as Podman runs it, plus one NIC on a physical Ethernet adapter of this
+# Mac: a virtio-net device whose frames go, as datagrams, to the socket that
+# vmnet-dgram-relay.py serves for socket_vmnet's bridge (README.md).
+#
+# Podman finds this file through helper_binaries_dir in
+# ~/.config/containers/containers.conf. The NIC is added only when vfkit
+# starts a VM (--bootloader) and the relay's socket exists, so the machine
+# still starts without it.
+REAL=/opt/homebrew/opt/podman/libexec/podman/vfkit
+SOCK=${VCPE_MACOS_NIC_SOCK:-/Users/stepherg/.local/share/vcpe-macos/en10.sock}
+MAC=${VCPE_MACOS_NIC_MAC:-02:76:63:70:65:0a}
+case " $* " in
+*" --bootloader "*)
+    if [ -S "$SOCK" ]; then
+        exec "$REAL" "$@" --device "virtio-net,unixSocketPath=$SOCK,mac=$MAC"
+    fi
+    echo "vfkit wrapper: $SOCK absent: no physical NIC this boot" >&2 ;;
+esac
+exec "$REAL" "$@"

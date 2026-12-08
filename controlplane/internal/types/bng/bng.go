@@ -26,6 +26,12 @@ const TypeName = "bng"
 type Config struct {
 	Access []AccessSegment   `yaml:"access"`
 	Env    map[string]string `yaml:"env,omitempty"`
+	// DNS adds names, local-only domains and per-domain forwarding to the
+	// BNG's dnsmasq (an ISP's own zone, e.g. isp.test). Optional.
+	DNS *DNS `yaml:"dns,omitempty"`
+	// Lab adds the isp-lab sidecar: the rig ISP's lab services in this
+	// BNG instance's network namespace (dns.go, lab.go). Optional.
+	Lab *Lab `yaml:"lab,omitempty"`
 }
 
 // AccessSegment configures DHCP/RADVD service on one access role. The role must
@@ -78,6 +84,12 @@ func (serviceType) ValidateConfig(node yaml.Node) error {
 		if seg.Role == "" {
 			return fmt.Errorf("bng access segment is missing role")
 		}
+	}
+	if err := cfg.DNS.validate(); err != nil {
+		return fmt.Errorf("bng dns: %w", err)
+	}
+	if err := cfg.Lab.validate(); err != nil {
+		return fmt.Errorf("bng lab: %w", err)
 	}
 	return nil
 }
@@ -157,11 +169,15 @@ func renderBNGInstance(_ context.Context, input render.Input, cfg Config) (rende
 		env = append(env, fmt.Sprintf("%s_IPV4_CIDR=%s/%d", roleKey, iface.IPv4, ones))
 	}
 
-	composeYAML := renderBNGCompose(input, inst)
+	labEnv, err := renderLabEnv(cfg.Lab, devByRole, ipByRole)
+	if err != nil {
+		return render.Result{}, fmt.Errorf("bng %q lab: %w", input.Service.Name, err)
+	}
+	composeYAML := renderBNGCompose(input, inst, cfg.Lab)
 
 	env = append(env, render.SortedEnv(cfg.Env)...)
 
-	return render.Result{
+	result := render.Result{
 		Renderer: "bng-renderer",
 		Artifacts: []render.Artifact{
 			{Key: "compose.yaml", Content: composeYAML},
@@ -173,7 +189,7 @@ func renderBNGInstance(_ context.Context, input render.Input, cfg Config) (rende
 			{Key: "etc/sysctl.conf", Content: renderSysctl(cfg, devByRole)},
 			{Key: "etc/iptables.rules.v4", Content: renderIPTablesV4(input.Deployment, devByRole)},
 			{Key: "etc/iptables.rules.v6", Content: ""},
-			{Key: "etc/dnsmasq.conf", Content: renderDnsmasqConf(ipByRole, input)},
+			{Key: "etc/dnsmasq.conf", Content: renderDnsmasqConf(ipByRole, input) + cfg.DNS.render()},
 			{Key: "etc/dnsmasq.hosts", Content: renderDnsmasqHosts(input)},
 			{Key: "etc/dnsmasq.management.hosts", Content: ""},
 			{Key: "etc/dnsmasq.dhcp.hosts", Content: ""},
@@ -183,7 +199,11 @@ func renderBNGInstance(_ context.Context, input render.Input, cfg Config) (rende
 			{Key: "etc/network-startup.sh", Content: bngNetworkStartup},
 			{Key: "var/www/html/DCMresponse.txt", Content: bngDCMResponse},
 		},
-	}, nil
+	}
+	if labEnv != "" {
+		result.Artifacts = append(result.Artifacts, render.Artifact{Key: "etc/isp-lab.env", Content: labEnv})
+	}
+	return result, nil
 }
 
 func renderConfigs(service string, cfg Config, devByRole map[string]string, ipByRole map[string]string) (string, string, string, error) {
@@ -570,7 +590,7 @@ func renderDnsmasqHosts(input render.Input) string {
 // every interface from the resolved instance, regardless of role name. This
 // replaces the curated services/bng/compose.yaml for deployments where the BNG
 // connects to more than the standard mgmt/wan/cm trio.
-func renderBNGCompose(input render.Input, inst plan.Instance) string {
+func renderBNGCompose(input render.Input, inst plan.Instance, lab *Lab) string {
 	svc, topNets := servicetemplate.BuildComposeService(input, inst, servicetemplate.DefaultAttachment)
 	svc["privileged"] = true
 	svc["cap_add"] = []string{"NET_ADMIN", "NET_RAW"}
@@ -582,10 +602,14 @@ func renderBNGCompose(input render.Input, inst plan.Instance) string {
 	svcNets, _ := svc["networks"].(map[string]any)
 	servicetemplate.AttachHealthPublication(input, inst, input.HealthPorts[inst.Index], 9878, topNets, svcNets, svc)
 	instanceName := inst.ComposeServiceName(input.Service.Name)
+	services := map[string]any{
+		instanceName: svc,
+	}
+	if lab != nil {
+		attachLab(services, svc, instanceName, inst, lab)
+	}
 	doc := map[string]any{
-		"services": map[string]any{
-			instanceName: svc,
-		},
+		"services": services,
 		"networks": topNets,
 	}
 	out, _ := yaml.Marshal(doc)

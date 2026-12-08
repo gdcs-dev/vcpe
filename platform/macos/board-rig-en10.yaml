@@ -1,0 +1,84 @@
+apiVersion: vcpe.dev/v1
+kind: Deployment
+metadata:
+  name: boardrig
+  labels:
+    scenario: board-rig
+  annotations:
+    description: "A BNG as the ISP of a physical board on the Mac's en10 (platform/macos/README.md)"
+spec:
+  maxReplicasPerService: 1
+  maxActiveDeployments: 10
+  #
+  #   [internet] ── gvproxy ── Podman machine
+  #        |
+  #   mgmt bridge (10.10.20.0/24) ── BNG mgmt0 (default route; MASQUERADE)
+  #        |
+  #   wan: macvlan on enp0s2 (en10 via socket_vmnet) ── BNG wan0 10.42.0.254
+  #        |                                              DHCP 10.42.0.2 only
+  #   the board's WAN jack (the rig's address for it, 10.42.0.2)
+  #   bng-1-lab (the BNG's namespace): iperf3 :5201, sN.test 10.42.1.N:443,
+  #     DNS 10.42.1.53/.54, the hotspot WAG (gretap to 10.42.0.2, VLAN 102),
+  #     diagnostics on the Mac's 127.0.0.1:47901
+  #
+  # The Mac's en10 keeps 10.42.0.1 (the rig's controller, unity-iperf).
+  networks:
+    - role: mgmt
+      ipv4:
+        cidr: 10.10.20.0/24
+        gateway: 10.10.20.1
+        pool: { start: 10.10.20.10, end: 10.10.20.250 }
+    - role: wan
+      driver: macvlan
+      driverOptions:
+        parent: enp0s2
+      ipamDriver: none
+      ipv4:
+        cidr: 10.42.0.0/24
+        gateway: 10.42.0.254
+        pool: { start: 10.42.0.2, end: 10.42.0.2 }
+  services:
+    - name: bng
+      type: bng
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/bng
+        tag: isp-lab
+        pullPolicy: build-if-missing
+        buildContext: services/bng
+        containerfile: services/bng/Containerfile
+      interfaces:
+        - { role: mgmt, device: mgmt0, defaultRoute: true }
+        - { role: wan, device: wan0, ipv4: "10.42.0.254", addressing: static }
+      config:
+        access:
+          - role: wan
+            dhcp4:
+              subnet: 10.42.0.0/24
+              ranges:
+                - { start: 10.42.0.2, end: 10.42.0.2 }
+              options:
+                routers: 10.42.0.254
+                ntp-servers: 10.42.0.254
+              leaseSeconds: 3600
+        # The rig ISP's own zone (unity-os service-names.md § 2), as its VM
+        # served it: the controller and image stores at the Mac, the media
+        # at the camera; .test forwarded to the web services' DNS (the lab).
+        dns:
+          localDomains: [isp.test]
+          hosts:
+            - { name: controller.isp.test, address: 10.42.0.1 }
+            - { name: images.isp.test, address: 10.42.0.1 }
+            - { name: objects.isp.test, address: 10.42.0.1 }
+            - { name: media.isp.test, address: 10.42.0.253 }
+          forward:
+            - { domain: test, servers: [10.42.1.53, 10.42.1.54] }
+        # The rig ISP's lab, in a sidecar in the BNG's namespace, so all of
+        # it answers at 10.42.0.254 as the board's plans and the rig's
+        # tools expect (unity-os isp.py do … on 127.0.0.1:47901).
+        lab:
+          role: wan
+          iperf3: true
+          webFaults: true
+          diagPort: 47901
+          wag: { peer: 10.42.0.2, vlan: 102, session: 300 }
