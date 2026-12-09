@@ -1,4 +1,4 @@
-# A physical Ethernet port for the Podman machine (macOS)
+# Physical Ethernet ports for the Podman machine (macOS)
 
 On macOS the Podman machine (applehv, run by vfkit) has one NIC, `enp0s1`,
 on gvproxy's user-mode network. Nothing on it reaches a cable: a macvlan on
@@ -6,79 +6,81 @@ on gvproxy's user-mode network. Nothing on it reaches a cable: a macvlan on
 either. Virtualization.framework passes no USB devices through to the guest,
 and its bridged attachment needs an Apple entitlement vfkit lacks.
 
-These files give the machine a second NIC, `enp0s2`, on one of this Mac's
-Ethernet adapters. It goes through the same `socket_vmnet` bridge the board
-rig's QEMU VMs use (`local.unity-rig.socket_vmnet.en10`, socket
-`/var/run/socket_vmnet.bridged.en10`):
+`vcpe up` gives the machine a NIC on each Mac adapter that the manifest's
+macvlan or ipvlan networks name as `parent` (openspec `add-macos-adapters`,
+package `controlplane/internal/macosnet`). The manifest names the adapter as
+the Mac does, `en13`, or `en13.40` for a VLAN on it, and the NIC has the
+same name in the machine, so the same `parent` reads the same on Linux.
+Parents that are not Mac adapters (`enp0s1`) are left alone.
 
 ```
-board's WAN jack ── en10 (AX88179B) ── socket_vmnet (vmnet bridged, root)
-    ── vmnet-dgram-relay.py ── vfkit virtio-net ── enp0s2 in the Podman machine
-    ── macvlan children (vcpe's macvlan networks, e.g. the BNG's WAN)
+board's WAN jack ── en10 ── socket_vmnet (vmnet bridged, root)
+    ── vcpe relay (launchd agent, you) ── vfkit virtio-net ── en10 in the machine
+    ── macvlan children (the BNG's wan0)
+board's LAN jack ── en13 ── socket_vmnet ── vcpe relay ── en13
+    ── macvlan children (the LAN's lan0), and on en13.20/.30/.40 its VLAN ports
 ```
 
-| File | What it does |
-| --- | --- |
-| `vmnet-dgram-relay.py` | vfkit sends frames as datagrams, and socket_vmnet speaks QEMU's length-prefixed stream. The relay binds `~/.local/share/vcpe-macos/en10.sock` and copies frames both ways. It reconnects if socket_vmnet restarts. |
-| `bin/vfkit` | Podman's vfkit with one extra `--device virtio-net,unixSocketPath=…,mac=02:76:63:70:65:0a`. It adds the NIC only when starting a VM and only when the relay's socket exists. |
-| `~/.config/containers/containers.conf` (not in the repo) | `[engine] helper_binaries_dir` lists `platform/macos/bin` first, then Homebrew's podman libexec, so Podman runs the wrapper. |
-| In the machine: NetworkManager profile `vcpe-en10` | `enp0s2` up with IPv4 and IPv6 disabled, so the machine itself takes no address or lease on the wire. |
+Why a relay: Virtualization.framework passes no USB devices through and
+its bridged attachment needs an entitlement vfkit lacks, so the NIC is a
+datagram socket. socket_vmnet bridges the adapter as root but speaks a
+length-prefixed stream; `vcpe relay` moves frames between the two.
 
 ## Setting it up
 
-1. Start the relay before the machine. It must outlive the machine, so run it
-   in a terminal or a LaunchAgent:
+Once per adapter, as root: install its socket_vmnet bridge
+(`brew install socket_vmnet` first).
 
-   ```bash
-   python3 -I platform/macos/vmnet-dgram-relay.py --vmnet /var/run/socket_vmnet.bridged.en10 --listen ~/.local/share/vcpe-macos/en10.sock
-   ```
+```bash
+sudo platform/macos/install-socket-vmnet.sh en10 en13
+```
 
-2. Point Podman at the wrapper by creating `~/.config/containers/containers.conf` with:
+Then just `vcpe up`. If an adapter has no bridge, `vcpe up` stops and
+prints that command. What `vcpe up` does, as you:
 
-   ```toml
-   [engine]
-   helper_binaries_dir = ["/Users/stepherg/projects/vcpe/platform/macos/bin", "/opt/homebrew/opt/podman/libexec/podman", "/opt/homebrew/Cellar/podman/6.1.4/libexec/podman"]
-   ```
+| What | Where |
+| --- | --- |
+| A relay per adapter, as a launchd agent (`dev.vcpe.relay.enN`, KeepAlive, `ProcessType` Interactive) running this vcpe's `relay --adapter enN` | `~/Library/LaunchAgents/dev.vcpe.relay.enN.plist`; socket, status and log in `~/.local/share/vcpe-macos/enN.{sock,status,log}` |
+| The vfkit wrapper: Podman's vfkit plus a `virtio-net,unixSocketPath=…,mac=02:76:63:70:65:NN` device per listed adapter whose relay socket exists, added at boot | `~/.local/share/vcpe-macos/bin/vfkit`, reading `~/.local/share/vcpe-macos/adapters` (only ever added to: another deployment may use an adapter) |
+| `helper_binaries_dir` with the wrapper's directory first | `~/.config/containers/containers.conf` (one line changed or added) |
+| In the machine: the NIC named after its adapter by its MAC, and NetworkManager profiles `vcpe-enN` and `vcpe-enN.V` with no IPv4 or IPv6 | `/etc/systemd/network/10-vcpe-enN.link`; NM, via `podman machine ssh sudo -n` |
 
-3. Restart the machine: `podman machine stop && podman machine start`.
-   Containers in it stop. `builder-20.04` (`unless-stopped`) doesn't come back
-   by itself after a machine stop, so start it with `podman start builder-20.04`.
+vfkit adds NICs only when it boots the VM, and a relay that restarts
+under a running VM cuts its NIC off (vfkit connected to the old socket).
+So when the machine lacks a NIC, or a relay started after the VM, `vcpe up`
+stops and says so. With `--allow-disruptive` it restarts the machine, starts
+again the containers that were running, and carries on. A second `up` with
+nothing new leaves the relays and the machine alone.
 
-4. Once, in the machine, add the profile that keeps `enp0s2` up without an address:
-
-   ```bash
-   podman machine ssh sudo nmcli con add type ethernet con-name vcpe-en10 ifname enp0s2 ipv4.method disabled ipv6.method disabled connection.autoconnect-priority 100
-   ```
-
-Check: `ps -axo command | grep vfkit` shows two `virtio-net` devices, and the
-relay logs `vfkit at …`.
+A network made on an old parent keeps it: when a manifest's parent
+changes, take the deployment down first so its networks are made again.
 
 ## Using it from a manifest
 
-Use vcpe's existing macvlan driver with `enp0s2` as the parent, as in
-`manifests/dev/example-macvlan.yaml`:
+`manifests/dev/board-rig.yaml` (deployment `boardrig`) is the whole board rig: the BNG
+with its zone and lab as the ISP on `en10`, and the LAN on `en13`:
 
 ```yaml
     - role: wan
       driver: macvlan
       driverOptions:
-        parent: enp0s2
+        parent: en10
       ipamDriver: none
       ipv4:
         cidr: 10.42.0.0/24
         gateway: 10.42.0.254
-        pool: { start: 10.42.0.2, end: 10.42.0.20 }
+        pool: { start: 10.42.0.2, end: 10.42.0.2 }
 ```
 
-The rig's own ISP VM (`unity-os/tools/board/isp.py --iface en10`) serves DHCP
-on the same wire. Stop it before a BNG serves DHCP there, or the board gets
-offers from both.
+It replaces unity-os's rig VMs on the same wires. Stop `tools/board/isp.py`
+(en10) and `tools/board/lan.py` (en13) before `vcpe up`, or the board gets
+two DHCP servers on its WAN, and two sets of the same devices on its LAN.
 
 ## What was proven (2026-12-08)
 
 With the BPI-R4 on Unity OS v407, its WAN at 10.42.0.2 on en10:
 
-- **From a macvlan child of `enp0s2` (10.42.0.50):** pings reached the Mac's
+- **From a macvlan child of `enp0s2` (the en10 NIC's name then; 10.42.0.50):** pings reached the Mac's
   en10 (10.42.0.1), the ISP VM (10.42.0.254) and the board's WAN
   (02:62:70:69:72:34), all with 0 % loss.
 - **Flood pings of full-size frames:** 5,000 to the board in 1.1 s (0.21 ms
@@ -87,7 +89,7 @@ With the BPI-R4 on Unity OS v407, its WAN at 10.42.0.2 on en10:
   `podman network create -d macvlan -o parent=enp0s2` (10.42.0.51) pinged the
   board and the Mac. It needs `--cap-add NET_RAW` for ping.
 
-**A vcpe BNG as the board's ISP** (`board-rig-en10.yaml`, deployment
+**A vcpe BNG as the board's ISP** (`manifests/dev/board-rig.yaml`, then `platform/macos/board-rig-en10.yaml`; deployment
 `boardrig`), the same day:
 
 - `isp.py` was stopped and `vcpe up` was run. The BNG (v0.3.7) put wan0 at
@@ -143,5 +145,63 @@ reads the `"reverse"` key's presence, not its value, so `iperf-bound.py`'s
 `"reverse": false` made the server send too while the client never read.
 unity-os's `iperf-bound.py` now sends the key only for `--reverse`.
 
+**The rig's LAN in vcpe** (openspec `add-lan-lab`). The `lan` service is
+a privileged generic container running `services/lan-lab`, unity-os's LAN
+VM's scripts on Alpine 3.20 with its tools. Its four ports are
+`addressing: none` interfaces on the `lan`, `lan20`, `lan30` and `lan40`
+macvlan networks. Inside it, `dev1…dev8` are namespaces with macvlans on
+the untagged port, and `gst1`, `iot1` and `hot1` are on the VLAN ports. Its
+control port is published on the Mac's 127.0.0.1:47900, so unity-os's
+`tools/board/lan.py do …` drives it unchanged. On the R4, the same day:
+
+- The eight devices leased 192.168.1.101-108 from the board, as the VM's
+  did. `ntp dev1` was answered by the board (stratum 4), and the LAN path to
+  the board measured 0.53 ms average, 0.83 ms worst, over 300 pings.
+- iperf3 from `dev1` through the board, over both relays: 940 Mbit/s up and
+  941 down.
+- `webfaults.py`: 97 of 100 tracked. The throttled miss is the board's
+  (above), and "lossy back 40%" is the miss unity-os board.md records. The
+  third, a healthy handshake (device 4.0 ms, board 0.8), was a one-off: 16
+  healthy handshakes in four reruns were all tracked, 2.2-2.7 ms against
+  0.5-0.6, the gap the VM showed.
+- The hotspot through the LAN's `hot1` on VLAN 40: leased 10.99.0.118,
+  walled, redirected to `/terms`, then out to 1.1.1.1 after accepting.
+- After `vcpe down` and one `vcpe up`, the BNG, its lab and the LAN all
+  came up. The lab used to need a second `up`: a first deploy names only
+  the new replicas to compose up, and now their companions too (a service
+  sharing one's namespace or depending on it).
+
+Things to know about generic containers learnt here:
+
+- Their interfaces arrive as `eth0…` in no set order. The manifest's
+  `device` names are only in the environment, beside each interface's
+  pinned MAC, so `lan-lab` finds its ports by MAC. Renaming them would break
+  Podman's teardown.
+- A Podman-managed interface marked `defaultRoute` gets no default route
+  from the entrypoint. `lan-lab` adds one, which the control port's
+  forward from gvproxy (192.168.127.1) is answered through.
+
+**vcpe up sets the adapters up** (openspec `add-macos-adapters`), the same
+day. With the rig on the Python relays and the hand-made wrapper and NICs
+(`vcpe-en10`, `vcpe-en13`), `vcpe down`, the relays stopped, and:
+
+- `vcpe up` refused, changing nothing: the machine had no `en10` or `en13`
+  NIC.
+- `vcpe up --allow-disruptive` (27 s): containers.conf pointed at the
+  wrapper, both relay agents started, the machine's `.link` files and
+  profiles renamed to `en10`, `en13`, `en13.20/.30/.40`, the machine
+  restarted, `builder-20.04` started again, and the deployment came up.
+- A second `vcpe up` (2 s) kept the relays' processes and the machine.
+- dev1-8 leased 192.168.1.101-108 from the board; iperf3 from `dev1`
+  through the board, over both Go relays: 940 Mbit/s up, 941 down (the
+  Python relays: 940 and 941).
+- `launchctl kickstart -k` of en13's relay: the next `vcpe up` refused
+  ("en13's relay started after the machine, so its NIC is cut off"); with
+  `--allow-disruptive` it restarted the machine, started the 4 containers
+  again, and dev1 ran 938 Mbit/s.
+
+The earlier results below name the NICs as they were then (`enp0s2`, then
+`vcpe-en10`, `vcpe-en13`).
+
 A Podman upgrade can change vfkit's arguments or helper lookup. Check the
-machine still starts with two NICs after one.
+machine still starts with all its NICs after one.
