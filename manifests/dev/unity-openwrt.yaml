@@ -13,7 +13,11 @@ metadata:
       from Unity and reaches the BNG through it. Needs the local image base,
       localhost/openwrt-unity:latest (the openwrt-unity feed's
       scripts/podman-import.sh), and vCPE's radio manager. Its subnets and web
-      port differ from unity.yaml's, so both can run.
+      port differ from unity.yaml's, so both can run. WebPA and WebConfig run
+      beside it, on the mgmt network, reached from Unity's wan through the
+      BNG (its DNS names them, and it NATs to mgmt); Unity has no WebPA or
+      WebConfig client of its own (TR-181 is outside Unity), so nothing
+      registers with them until one is added.
 spec:
   networks:
     - role: mgmt
@@ -88,6 +92,33 @@ spec:
                 # one: Unity takes its time from it (time.from_upstream).
                 ntp-servers: 10.7.221.1
               leaseSeconds: 3600
+    # WebPA and WebConfig, as in xb10.yaml: on the mgmt network, which the
+    # BNG reaches. The BNG's DNS, which Unity's wan lease names, resolves
+    # webpa (and talaria, scytale, petasos, ...) and webconfig, and the BNG
+    # masquerades the wan's traffic onto mgmt.
+    - name: webpa
+      type: webpa
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webpa
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webpa
+        containerfile: services/webpa/Containerfile
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
+    - name: webconfig
+      type: webconfig
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webconfig
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webconfig
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
     # Unity: each interface's device names the Unity port it is (wan, lan1 to
     # lan3). The image is built from services/unity/Containerfile.openwrt on
     # localhost/openwrt-unity, the OpenWrt build's root filesystem imported
