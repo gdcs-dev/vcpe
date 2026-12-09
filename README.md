@@ -371,6 +371,11 @@ vcpe up --manifest manifests/dev/unity-openwrt.yaml
   `services/unity/container/openwrt` (the container's ports and radios, the
   apps but the front panel's, and the clock left alone). The product is the
   image's router (`config.product: router`).
+- **WebPA and WebConfig** run beside it, on the mgmt network, as in
+  `xb10.yaml`: Unity's wan reaches them through the BNG, whose DNS names
+  `webpa` (and its microservices) and `webconfig`. Unity has no WebPA or
+  WebConfig client of its own (TR-181 is outside Unity), so nothing
+  registers with them yet.
 - **Inside:** `podman exec -it unity-openwrt-unity-1 sh`, `logread -e unityd`,
   `unity get model.upstream wan`, `/etc/init.d/unityd restart`.
   `podman stop` sends SIGUSR2, procd's power-off.

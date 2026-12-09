@@ -13,7 +13,8 @@ spec:
   #   [internet] ── gvproxy ── Podman machine
   #        |
   #   mgmt bridge (10.10.20.0/24) ── BNG mgmt0 (default route; MASQUERADE)
-  #        |
+  #        |                       ── webpa, webconfig (the board reaches them
+  #        |                          by name: the BNG's DNS, then its NAT)
   #   wan: macvlan on en10 (the Mac's, via vcpe up's relay) ── BNG wan0 10.42.0.254
   #        |                                                DHCP 10.42.0.2 only
   #   the board's WAN jack (the rig's address for it, 10.42.0.2)
@@ -119,6 +120,34 @@ spec:
           webFaults: true
           diagPort: 47901
           wag: { peer: 10.42.0.2, vlan: 102, session: 300 }
+    # WebPA and WebConfig, as in xb10.yaml: on the mgmt network. The board's
+    # lease names the BNG as its resolver, whose DNS answers webpa (and
+    # talaria, scytale, petasos, ...) and webconfig, and the BNG masquerades
+    # the board's traffic onto mgmt. An RDK-B image's parodus and webcfg use
+    # them; Unity on OpenWrt has no client for either.
+    - name: webpa
+      type: webpa
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webpa
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webpa
+        containerfile: services/webpa/Containerfile
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
+    - name: webconfig
+      type: webconfig
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webconfig
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webconfig
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
     # The rig's LAN: unity-os's LAN VM as a generic container. Its ports are
     # unaddressed; its devices are namespaces inside it, each leased by the
     # board (services/lan-lab/lan-lab).
