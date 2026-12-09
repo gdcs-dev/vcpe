@@ -339,6 +339,42 @@ before anyone outside the organization can pull it.
   Unity's secret `wifi/<network>`. Clients are `generic-container` station
   radios on the same medium and wireless network, as with the gateway.
 
+#### Unity on OpenWrt
+
+`manifests/dev/unity-openwrt.yaml` is the same deployment on OpenWrt: Unity's
+`unityd` and `unity-web` as OpenWrt packages, under procd, from the
+openwrt-unity feed's source build (OpenWrt 25.12.6 with the BPI-R4's
+packages, arm64). Its base is that build's root filesystem tarball, imported
+into Podman as `localhost/openwrt-unity:latest` by the feed's
+`scripts/podman-import.sh`; the image is `ghcr.io/gdcs-dev/unity-openwrt`,
+built from `services/unity/Containerfile.openwrt` (the manifest's
+`image.containerfile`) with the same `runtime-init-unity`. Its subnets and
+web port (`http://localhost:9091`) differ from `unity.yaml`'s, so both can
+run:
+
+```bash
+sh ~/projects/rdkb/openwrt-unity/scripts/podman-import.sh
+vcpe up --manifest manifests/dev/unity-openwrt.yaml
+```
+
+- **procd:** on an OpenWrt image (`/etc/openwrt_release`),
+  `runtime-init-unity` writes vCPE's layers and secrets into
+  `/etc/config/unityd` (its `layers` list and `secrets` option) in place of
+  `UNITY_ARGS`, and `vcpe-healthd` and the host's `unity-web` as procd
+  services (`/etc/init.d/vcpe-healthd`, `vcpe-unity-web`, run with
+  `ip netns exec vcpe-health`), then hands PID 1 to procd. procd mounts its
+  own `/tmp` at boot, and `/var/run/netns` is under it, so the health network
+  is read before the hand-over and moved by `/etc/init.d/vcpe-health` at boot
+  (`START=15`, before `unityd` at 20). OpenWrt's first boot runs
+  `unity-handover stop`: netifd, wpad and sysntpd stay stopped.
+- **Layers:** the image's BPI-R4 board layers are replaced by
+  `services/unity/container/openwrt` (the container's ports and radios, the
+  apps but the front panel's, and the clock left alone). The product is the
+  image's router (`config.product: router`).
+- **Inside:** `podman exec -it unity-openwrt-unity-1 sh`, `logread -e unityd`,
+  `unity get model.upstream wan`, `/etc/init.d/unityd restart`.
+  `podman stop` sends SIGUSR2, procd's power-off.
+
 ## Network Fields
 
 Networks support optional `driver` (default: `bridge`), `driverOptions` (e.g.

@@ -1,0 +1,16 @@
+# 010-board-container.toml      what this "hardware" is: a Podman container (OpenWrt image)
+#
+# As meta-unity's unity-container-image has it: ports wan, lan1 to lan3 on eth0 to eth3, and two
+# radios, wlan0 (2.4 GHz) and wlan1 (5 GHz). runtime-init-unity's 020-board-vcpe.toml points the
+# ports at the interfaces Podman made and names the manifest's radios (mac80211_hwsim's, on
+# vCPE's media); a radio that is not there is absent. No watchdog, no front panel, no sensors.
+port.wan.match  = { ifname = "eth0" }
+port.lan1.match = { ifname = "eth1" }
+port.lan2.match = { ifname = "eth2" }
+port.lan3.match = { ifname = "eth3" }
+
+radio.radio0 = { match = { ifname = "wlan0" }, band = "ghz2" }
+radio.radio1 = { match = { ifname = "wlan1" }, band = "ghz5" }
+
+# The flash write budget, in bytes a day: the virtual board's figure.
+storage.budget_per_day = 67108864

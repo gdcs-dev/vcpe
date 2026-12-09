@@ -1,0 +1,7 @@
+# 900-container.toml      what is different about running in a container, over the product
+#
+# As meta-unity's: a layer of its own, above the product's (100), because a board layer cannot
+# overrule what the product sets. The clock is the Podman machine's, shared with every other
+# container: Unity reads the time and never sets it.
+[time]
+system_clock = "leave"

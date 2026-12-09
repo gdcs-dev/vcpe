@@ -5,6 +5,10 @@
 // (internal/runtimeinit/unityboot); then it hands PID 1 to
 // systemd, as on the board. unityd.service runs unity-container-start, which
 // takes UNITY_ARGS (the layers and secrets above) from PID 1's environment.
+//
+// On an OpenWrt image (the openwrt-unity feed's packages) PID 1 goes to procd
+// instead: the layers and secrets are written into /etc/config/unityd, and
+// vcpe-healthd and the host's unity-web are procd services.
 package main
 
 import (
@@ -38,9 +42,13 @@ func main() {
 		// After the startup contract's radios are attached: the Wi-Fi layer
 		// and the board's radios are written from them.
 		RunCommand: func(ctx context.Context, argv []string) error {
-			extra, err := prepare(ctx)
+			openwrt := unityboot.IsOpenWrt("/")
+			extra, err := prepare(ctx, openwrt)
 			if err != nil {
 				return err
+			}
+			if openwrt {
+				return execCommand(argv)
 			}
 			args := append([]string{"--layers", unityboot.LayerDir}, extra...)
 			return execCommand(argv, "UNITY_ARGS="+strings.Join(args, " "))
@@ -54,7 +62,7 @@ func main() {
 
 // prepare writes Unity's layers and secrets and starts the health endpoint.
 // It returns the further arguments for unityd besides the layers.
-func prepare(ctx context.Context) ([]string, error) {
+func prepare(ctx context.Context, openwrt bool) ([]string, error) {
 	links, err := unityboot.ReadLinks("/sys/class/net")
 	if err != nil {
 		return nil, err
@@ -81,7 +89,14 @@ func prepare(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := unityboot.MoveHealth(ctx, unityboot.ExecRunner, plan.Health, health); err != nil {
+		if openwrt {
+			// procd's /tmp (and so /var/run/netns) is mounted at boot: the
+			// move is an init script, run before unityd starts.
+			script := unityboot.HealthNetnsScript(unityboot.HealthSteps(plan.Health, health))
+			if err := unityboot.WriteInitScript("/", "vcpe-health", script, unityboot.OpenWrtHealthStart); err != nil {
+				return nil, err
+			}
+		} else if err := unityboot.MoveHealth(ctx, unityboot.ExecRunner, plan.Health, health); err != nil {
 			return nil, err
 		}
 		fmt.Printf("runtime-init-unity: health %s via %s in netns %s (from %s)\n", health.Address, health.Gateway, unityboot.HealthNetns, plan.Health)
@@ -91,11 +106,18 @@ func prepare(ctx context.Context) ([]string, error) {
 		}
 		// vcpe-healthd runs under systemd, as everything on the board does:
 		// a process started here would not outlive the hand-over to systemd
-		// (it releases the console, and the hangup ends the session).
-		if err := unityboot.WriteHealthdUnit(unityboot.HealthdUnitDir, unityboot.HealthdUnit(healthd, probe, checks)); err != nil {
+		// (it releases the console, and the hangup ends the session). On
+		// OpenWrt, under procd.
+		if openwrt {
+			service := unityboot.ProcdService("vCPE's health endpoint, out of Unity's firewall",
+				unityboot.HealthdArgv(healthd, probe, checks), map[string]string{"UNITY_SOCKET": unityboot.OpenWrtSocket})
+			if err := unityboot.WriteInitScript("/", "vcpe-healthd", service, unityboot.OpenWrtServiceStart); err != nil {
+				return nil, err
+			}
+		} else if err := unityboot.WriteHealthdUnit(unityboot.HealthdUnitDir, unityboot.HealthdUnit(healthd, probe, checks)); err != nil {
 			return nil, err
 		}
-		fmt.Printf("runtime-init-unity: vcpe-healthd.service written (%s)\n", strings.Join(checks, ", "))
+		fmt.Printf("runtime-init-unity: vcpe-healthd service written (%s)\n", strings.Join(checks, ", "))
 	}
 	if webPort != 0 {
 		// The published port reaches the health netns only.
@@ -105,21 +127,43 @@ func prepare(ctx context.Context) ([]string, error) {
 		if _, err := os.Stat(unityWeb); err != nil {
 			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the image has no %s: rebuild localhost/unity-base from meta-unity's unity-container-image with unity-web", unityWeb)
 		}
-		if err := unityboot.WriteUnit(unityboot.HealthdUnitDir, unityboot.WebUnitName, unityboot.WebUnit(unityWeb, webPort)); err != nil {
+		if openwrt {
+			service := unityboot.ProcdService("unity-web for the host (config.web), out of Unity's firewall",
+				unityboot.WebArgv(unityWeb, webPort), nil)
+			if err := unityboot.WriteInitScript("/", "vcpe-unity-web", service, unityboot.OpenWrtServiceStart); err != nil {
+				return nil, err
+			}
+		} else if err := unityboot.WriteUnit(unityboot.HealthdUnitDir, unityboot.WebUnitName, unityboot.WebUnit(unityWeb, webPort)); err != nil {
 			return nil, err
 		}
-		fmt.Printf("runtime-init-unity: %s written (port %d in netns %s)\n", unityboot.WebUnitName, webPort, unityboot.HealthNetns)
+		fmt.Printf("runtime-init-unity: unity-web for the host written (port %d in netns %s)\n", webPort, unityboot.HealthNetns)
 	}
 	if err := unityboot.WriteLayers(unityboot.LayerDir, plan); err != nil {
 		return nil, err
 	}
-	if len(plan.Secrets) == 0 {
+	secrets := ""
+	if len(plan.Secrets) > 0 {
+		if err := unityboot.WriteSecrets(unityboot.SecretsDir, plan.Secrets); err != nil {
+			return nil, err
+		}
+		secrets = unityboot.SecretsDir
+	}
+	if openwrt {
+		product, err := unityboot.OpenWrtProduct("/", os.Getenv("UNITY_PRODUCT"))
+		if err != nil {
+			return nil, err
+		}
+		uci := unityboot.UnitydUCI(unityboot.OpenWrtLayers(product), secrets, os.Getenv("UNITY_LOG"))
+		if err := os.WriteFile(unityboot.UnitydConfig, []byte(uci), 0o644); err != nil {
+			return nil, err
+		}
+		fmt.Printf("runtime-init-unity: %s written (product %s)\n", unityboot.UnitydConfig, product)
 		return nil, nil
 	}
-	if err := unityboot.WriteSecrets(unityboot.SecretsDir, plan.Secrets); err != nil {
-		return nil, err
+	if secrets == "" {
+		return nil, nil
 	}
-	return []string{"--secrets", unityboot.SecretsDir}, nil
+	return []string{"--secrets", secrets}, nil
 }
 
 // execCommand replaces this process (PID 1) with argv.

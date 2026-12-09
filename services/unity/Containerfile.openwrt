@@ -1,0 +1,37 @@
+# vCPE's unity service on OpenWrt: Unity's home router (unityd and unity-web) as OpenWrt packages,
+# from the openwrt-unity feed's source build (OpenWrt 25.12.6, the BPI-R4's packages, aarch64),
+# whose root filesystem tarball the feed's scripts/podman-import.sh imports into Podman as
+# localhost/openwrt-unity:latest. Select it with the manifest's image:
+#
+#   image: { repository: ghcr.io/gdcs-dev/unity-openwrt, tag: dev, buildContext: services/unity,
+#            containerfile: services/unity/Containerfile.openwrt, pullPolicy: build-if-missing,
+#            platforms: [linux/arm64] }
+#
+# The same runtime-init-unity as Containerfile's: on OpenWrt it writes unityd's layers and
+# secrets into /etc/config/unityd, and vcpe-healthd and the host's unity-web as procd services,
+# then hands PID 1 to procd. OpenWrt's first boot runs unity-handover stop (the feed's unityd),
+# so netifd, wpad and sysntpd stay stopped and unityd owns the network.
+#
+# The board layers are the container's (container/openwrt), in place of the BPI-R4's that the
+# image's unity-bpi-r4 package installs; 900-container.toml leaves the clock alone.
+ARG BASE_IMAGE=localhost/openwrt-unity:latest
+FROM ${BASE_IMAGE}
+
+ARG TARGETOS
+ARG TARGETARCH
+
+RUN rm -f /etc/unity/layers/board/*.toml && mkdir -p /etc/unity/layers/container /usr/local/bin
+COPY container/openwrt/010-board-container.toml container/openwrt/150-apps.toml /etc/unity/layers/board/
+COPY container/openwrt/900-container.toml /etc/unity/layers/container/
+COPY container/platforms/${TARGETOS}-${TARGETARCH}/runtime-init-unity /usr/local/bin/runtime-init-unity
+COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/vcpe-healthd
+COPY container/health-probe.sh /usr/local/bin/unity-health-probe
+RUN chmod 0755 /usr/local/bin/runtime-init-unity /usr/local/bin/vcpe-healthd /usr/local/bin/unity-health-probe
+
+# runtime-init-unity runs /sbin/init (procd) itself. SIGUSR2 is procd's power-off: `podman stop`
+# stops unityd (and its hostapd) cleanly.
+ENTRYPOINT ["/usr/local/bin/runtime-init-unity"]
+CMD []
+STOPSIGNAL SIGUSR2
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD ["ip", "netns", "exec", "vcpe-health", "/usr/local/bin/vcpe-healthd", "--check"]

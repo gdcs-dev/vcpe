@@ -443,6 +443,16 @@ func ReadHealth(ctx context.Context, run Runner, link string) (Health, error) {
 // child of link there with health's address and default route, and link
 // itself left in place, named as Podman named it, without an address.
 func MoveHealth(ctx context.Context, run Runner, link string, health Health) error {
+	for _, step := range HealthSteps(link, health) {
+		if _, err := run(ctx, step...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HealthSteps are MoveHealth's commands, in order.
+func HealthSteps(link string, health Health) [][]string {
 	steps := [][]string{
 		{"ip", "netns", "add", HealthNetns},
 		{"ip", "link", "add", "link", link, "name", HealthLink, "type", "ipvlan", "mode", "l2"},
@@ -455,12 +465,7 @@ func MoveHealth(ctx context.Context, run Runner, link string, health Health) err
 	if health.Gateway != "" {
 		steps = append(steps, []string{"ip", "-n", HealthNetns, "route", "add", "default", "via", health.Gateway})
 	}
-	for _, step := range steps {
-		if _, err := run(ctx, step...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return steps
 }
 
 // WriteLayers writes the plan's layer files into dir.

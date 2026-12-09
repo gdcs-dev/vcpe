@@ -1,0 +1,11 @@
+# 150-apps.toml      the built-in apps this image runs, as on the BPI-R4 under OpenWrt (the front
+# panel's is left out: a container has no LEDs)
+#
+# upstream-select (ADR 0054 §4): which upstream carries the traffic; idle with the one WAN
+# upstream here. wifi-experience (ADR 0055): how well Wi-Fi serves each client; it observes and
+# claims nothing.
+[app.upstream-select]
+enabled = true
+
+[app.wifi-experience]
+enabled = true
