@@ -29,6 +29,9 @@ type Config struct {
 	Ports   []string          `yaml:"ports,omitempty"`
 	Volumes []string          `yaml:"volumes,omitempty"`
 	Health  *HealthConfig     `yaml:"health,omitempty"`
+	// Privileged runs the container privileged, for workloads that create
+	// network namespaces or VLANs inside it (the rig's LAN, services/lan-lab).
+	Privileged bool `yaml:"privileged,omitempty"`
 }
 
 // HealthConfig is the explicit readiness policy for a generic workload.
@@ -113,7 +116,10 @@ for _if_var in $(env | awk -F= '$1 ~ /^IFACE_.*_DEVICE$/ {print $1}'); do
 
     ip link set "$_if_dev" up 2>/dev/null || true
 
-    if [ "$_if_addressing" = "static" ]; then
+    if [ "$_if_addressing" = "none" ]; then
+        # Up with no address and no DHCP client: the container's own (a switch port).
+        :
+    elif [ "$_if_addressing" = "static" ]; then
         _if_ipv4=$(eval "printf '%s' \"\${${_if_prefix}_IPV4:-}\"")
         _if_gw4=$(eval  "printf '%s' \"\${${_if_prefix}_GATEWAY4:-}\"")
         [ -n "$_if_ipv4" ] && ip addr add "$_if_ipv4" dev "$_if_dev"
@@ -349,6 +355,9 @@ func generateCompose(input render.Input, cfg Config) (string, error) {
 			"env_file": []string{fmt.Sprintf("instances/%d/compose.env", instance.Index+1)},
 			"restart":  "unless-stopped",
 			"cap_add":  []string{"NET_ADMIN", "NET_RAW"},
+		}
+		if cfg.Privileged {
+			svc["privileged"] = true
 		}
 		if len(svcNetworks) > 0 {
 			svc["networks"] = svcNetworks

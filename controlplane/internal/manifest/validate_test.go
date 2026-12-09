@@ -316,6 +316,36 @@ func TestValidateRejectsInvalidAddressingValue(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsNoneAddressingOnAGenericContainer(t *testing.T) {
+	doc := validDoc()
+	doc.Spec.Services[0].Type = noneAddressingType
+	doc.Spec.Services[0].Interfaces[0].IPv4 = ""
+	doc.Spec.Services[0].Interfaces[0].Addressing = AddressingNone
+	if err := Validate(doc); err != nil {
+		t.Fatalf("expected an unaddressed generic-container interface to validate, got %v", err)
+	}
+}
+
+func TestValidateRejectsNoneAddressingWithAddress(t *testing.T) {
+	doc := validDoc()
+	doc.Spec.Services[0].Type = noneAddressingType
+	doc.Spec.Services[0].Interfaces[0].Addressing = AddressingNone
+	err := Validate(doc)
+	if err == nil || !strings.Contains(err.Error(), "addressing is \"none\"") {
+		t.Fatalf("expected none-with-address error, got %v", err)
+	}
+}
+
+func TestValidateRejectsNoneAddressingOutsideGenericContainers(t *testing.T) {
+	doc := validDoc()
+	doc.Spec.Services[0].Interfaces[0].IPv4 = ""
+	doc.Spec.Services[0].Interfaces[0].Addressing = AddressingNone
+	err := Validate(doc)
+	if err == nil || !strings.Contains(err.Error(), "only a generic-container accepts") {
+		t.Fatalf("expected none-on-a-bng error, got %v", err)
+	}
+}
+
 func TestValidateIgnoresAddressingOnBridgeEnslavedInterface(t *testing.T) {
 	doc := validDoc()
 	// A bridge-enslaved interface with a contradictory static+no-address

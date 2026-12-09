@@ -15,12 +15,15 @@ const (
 	Kind       = "Deployment"
 )
 
-// AddressingDHCP and AddressingStatic are the only valid values for
-// Interface.Addressing. AddressingDHCP is also the default applied when the
-// field is left empty.
+// AddressingDHCP, AddressingStatic and AddressingNone are the only valid
+// values for Interface.Addressing. AddressingDHCP is also the default applied
+// when the field is left empty. AddressingNone leaves the interface up with no
+// address and no DHCP client, for the container's own use (a switch port);
+// only generic containers accept it, since only their entrypoint honours it.
 const (
 	AddressingDHCP       = "dhcp"
 	AddressingStatic     = "static"
+	AddressingNone       = "none"
 	WirelessOpen         = "open"
 	WirelessWPA2Personal = "wpa2-personal"
 	WirelessWPA3Personal = "wpa3-personal"
