@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The rig's LAN (openspec add-lan-lab): unity-os's LAN VM (tools/linux-peer/
+# lan) as a generic container. The same Alpine and tools as the VM's
+# initramfs (unity-os tools/linux-peer/build.sh), and its scripts, adapted
+# to take their switch ports as the container's interfaces.
+FROM docker.io/library/alpine:3.20
+RUN apk add --no-cache iputils iproute2 iproute2-tc iperf3 socat tcpdump \
+        python3 py3-pip coreutils busybox-extras nftables chrony dnsmasq \
+    && pip install -q --no-cache-dir --break-system-packages scapy==2.6.1
+COPY lan-lab /usr/local/bin/lan-lab
+COPY devices.sh ctl.sh /usr/share/lan-lab/
+RUN chmod 755 /usr/local/bin/lan-lab

@@ -1,0 +1,106 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# The rig's LAN (unity-os board.md § The rig's LAN), adapted from unity-os
+# tools/linux-peer/lan/lan.sh: a switch with many devices behind it. Each
+# device is a network namespace, dev1…devN, with a macvlan on the switch's
+# untagged port (its own MAC, 02:00:00:00:08:NN), leased by the board's DHCP
+# server (busybox udhcpc, asking for option 42) and setting its clock from
+# the lease's NTP server (busybox ntpd). The wired stations gst1, iot1 and
+# hot1 sit on the VLAN 20, 30 and 40 ports.
+#
+# The ports are the container's interfaces (addressing: none), each a
+# macvlan of the Podman machine's NIC on the board's LAN or of one of its
+# VLAN subinterfaces: a macvlan made on them lands on that device, as on the
+# VM's NIC. Settings, from the manifest's config.env:
+#   LAN_DEVICES  how many devN (default 8)
+#   LAN_PORT     the untagged port (default lan0)
+#   LAN_PORT_20, LAN_PORT_30, LAN_PORT_40  the VLAN ports (unset: no station)
+# Commands arrive on TCP 7000 (ctl.sh), which the manifest publishes at
+# 127.0.0.1:47900 for unity-os tools/board/lan.py. Never returns.
+
+say() { echo "LAN $*"; }
+D=/usr/share/lan-lab
+N=${LAN_DEVICES:-8}
+PORT=${LAN_PORT:-lan0}
+
+# A generic container's interfaces arrive as eth0…, in no set order; vCPE
+# names each one's device and pins its MAC in the environment
+# (IFACE_<ROLE>_DEVICE, _MAC). port DEVICE: the interface the manifest calls
+# DEVICE, found by its MAC (renaming it would break Podman's teardown).
+port() {
+    for var in $(env | awk -F= '$1 ~ /^IFACE_.*_DEVICE$/ {print $1}'); do
+        [ "$(eval "printf '%s' \"\${$var}\"")" = "$1" ] || continue
+        mac=$(eval "printf '%s' \"\${${var%_DEVICE}_MAC:-}\"")
+        ip -o link | awk -v m="$mac" '$0 ~ "link/ether " m " " {sub(/@.*/, "", $2); sub(/:$/, "", $2); print $2; exit}'
+        return
+    done
+}
+PORT=$(port "$PORT")
+for v in 20 30 40; do
+    want=$(eval "printf '%s' \"\${LAN_PORT_$v:-}\"")
+    [ -n "$want" ] && eval "LAN_PORT_$v=\$(port \"\$want\")"
+done
+# The default route, through the interface marked defaultRoute, which the
+# control port's forward (from gvproxy) is answered by.
+for var in $(env | awk -F= '$1 ~ /^IFACE_.*_DEFAULT_ROUTE$/ {print $1}'); do
+    [ "$(eval "printf '%s' \"\${$var}\"")" = 1 ] || continue
+    gw=$(eval "printf '%s' \"\${${var%_DEFAULT_ROUTE}_GATEWAY4:-}\"")
+    dev=$(port "$(eval "printf '%s' \"\${${var%_DEFAULT_ROUTE}_DEVICE:-}\"")")
+    [ -n "$gw" ] && [ -n "$dev" ] && ip route replace default via "$gw" dev "$dev"
+done
+
+for p in "$PORT" ${LAN_PORT_20:-} ${LAN_PORT_30:-} ${LAN_PORT_40:-}; do
+    [ -n "$p" ] && ip link show "$p" >/dev/null 2>&1 || { say "FAILED: a port of LAN_PORT* is missing"; exit 1; }
+    # The port itself is no device: no IPv6 of its own on the board's LAN.
+    sysctl -q -w "net.ipv6.conf.$p.disable_ipv6=1" 2>/dev/null
+    ip link set "$p" up
+done
+
+# A restarted container finds the last one's namespaces and their leases.
+for ns in $(ip netns list 2>/dev/null | awk '{print $1}'); do
+    ip netns pids "$ns" 2>/dev/null | xargs -r kill 2>/dev/null
+    ip netns del "$ns"
+done
+rm -f /tmp/*.lease /tmp/*.pid /tmp/*.ntp /tmp/*.log
+
+# The lease's script (udhcpc's): addresses the device, keeps the lease's
+# option 42 for its NTP query. DEV is the device.
+cat > /tmp/udhcpc.sh <<'SH'
+#!/bin/sh
+case $1 in
+    deconfig) ip addr flush dev eth0; ip link set eth0 up ;;
+    bound|renew)
+        ip addr flush dev eth0
+        ip addr add "$ip/${subnet:-255.255.255.0}" dev eth0
+        ip route replace default via "${router%% *}" dev eth0
+        echo "${ntpsrv%% *}" > "/tmp/$DEV.ntp"
+        echo "$DEV: $1 $ip router ${router%% *} dns ${dns:-none} ntp ${ntpsrv:-none} lease ${lease}s" | tee "/tmp/$DEV.lease" ;;
+esac
+SH
+chmod +x /tmp/udhcpc.sh
+
+# A device: a namespace holding a macvlan of PORT with MAC.
+device() {
+    d=$1 port=$2 mac=$3
+    ip netns add "$d"
+    ip link add "$d" link "$port" address "$mac" type macvlan mode bridge
+    ip link set "$d" netns "$d"
+    ip -n "$d" link set "$d" name eth0
+    ip -n "$d" link set lo up
+    ip -n "$d" link set eth0 up
+}
+
+for i in $(seq 1 "$N"); do
+    device "dev$i" "$PORT" "$(printf '02:00:00:00:08:%02x' "$i")"
+done
+sh "$D/devices.sh" up all
+# The guest's, the IoT's and the hotspot's wired stations, on their VLAN
+# ports; not leased until `up gst1|iot1|hot1`.
+for v in 20:gst1 30:iot1 40:hot1; do
+    vid=${v%%:*} d=${v#*:}
+    port=$(eval "printf '%s' \"\${LAN_PORT_$vid:-}\"")
+    [ -n "$port" ] && device "$d" "$port" "02:00:00:00:08:$vid"
+done
+say "up: $N devices on $PORT (02:00:00:00:08:01…)${LAN_PORT_40:+, hot1 on $LAN_PORT_40}; control on tcp 7000"
+exec socat -T 60 TCP-LISTEN:7000,reuseaddr,fork EXEC:"sh $D/ctl.sh"
