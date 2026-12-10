@@ -16,7 +16,7 @@ if [[ "${VCPE_RUN_UNITY_SMOKE:-0}" != 1 ]]; then
 fi
 command -v podman >/dev/null || { echo 'podman is required' >&2; exit 1; }
 podman image exists localhost/unity-base:latest || {
-    echo 'localhost/unity-base:latest is required: import it with meta-unity/scripts/podman-import.sh (README, "Unity Gateway")' >&2
+    echo 'localhost/unity-base:latest is required: import it with IMAGE=unity-container-image meta-rdk-container/scripts/podman-import.sh (README, "Unity Gateway")' >&2
     exit 1
 }
 

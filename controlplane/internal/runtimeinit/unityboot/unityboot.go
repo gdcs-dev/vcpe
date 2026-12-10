@@ -47,7 +47,7 @@ const (
 	wifiLayerFile = "210-vcpe-wifi.toml"
 )
 
-// Ports are the ports of meta-unity's container board layer. A port no
+// Ports are the ports of meta-rdk-container's container board layer. A port no
 // interface names is pointed at an interface name that cannot exist, so the
 // board layer's own eth* match cannot claim a NIC Podman made.
 var Ports = []string{"wan", "lan1", "lan2", "lan3"}
@@ -138,7 +138,7 @@ type Radio struct {
 	PassphraseFile string
 }
 
-// BoardRadios are the radios of meta-unity's container board layer.
+// BoardRadios are the radios of meta-rdk-container's container board layer.
 var BoardRadios = []string{"radio0", "radio1"}
 
 // Radios reads the access-point radios from RADIO_<KEY>_MODE=ap and the rest

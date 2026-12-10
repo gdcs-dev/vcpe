@@ -260,12 +260,13 @@ Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
 
 The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
 `services/unity`. Its base, like the XB10's (`localhost/rdkb-sim-dev`), is local:
-meta-unity's `unity-container-image`, built in the `builder-20.04` container
-and imported into Podman as `localhost/unity-base:latest`:
+meta-rdk-container's `unity-container-image` (the xb10 tree), built in the
+`builder-20.04` container and imported into Podman as
+`localhost/unity-base:latest`:
 
 ```bash
-podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/bpi && source openembedded-core/oe-init-build-env build-bananapi4-rdk-broadband >/dev/null && bitbake unity-container-image'
-podman exec builder-20.04 cat /home/stepherg/projects/bpi/meta-unity/scripts/podman-import.sh | sh
+podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/xb10 && source meta-rdk-container/scripts/setup-build.sh >/dev/null && bitbake unity-container-image'
+podman exec builder-20.04 cat /home/stepherg/projects/xb10/meta-rdk-container/scripts/podman-import.sh | IMAGE=unity-container-image sh
 vcpe up --manifest manifests/dev/unity.yaml
 ```
 
@@ -305,8 +306,8 @@ before anyone outside the organization can pull it.
   same port inside keeps `unity-web`'s Host check, which answers only
   `localhost:<port>` and `127.0.0.1:<port>`. It has no authentication, so it
   is published on the host's loopback only, and a service with `web` has one
-  replica. The image needs `unity-web` (meta-unity's `unity-container-image`
-  since it was added there).
+  replica. The image needs `unity-web`, which meta-rdk-container's
+  `unity-container-image` installs.
 - **systemd:** the container runs as the BPI-R4 does: systemd is PID 1 and
   runs `unityd` under `unityd.service`, with bash, busybox's syslog and the
   journal (the units that would act on the Podman machine are masked in the

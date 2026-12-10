@@ -1,6 +1,6 @@
-# vCPE's unity service: Unity's home router, unityd, from meta-unity's
-# unity-container-image, which meta-unity's scripts/podman-import.sh imports
-# into Podman as localhost/unity-base:latest (see README.md, "Unity"). This
+# vCPE's unity service: Unity's home router, unityd, from meta-rdk-container's
+# unity-container-image (the xb10 tree), which its scripts/podman-import.sh
+# imports into Podman as localhost/unity-base:latest (see README.md, "Unity"). This
 # adds vCPE's runtime pieces to it:
 #   runtime-init-unity   the entrypoint: Unity's port layer (each port on the
 #                        interface Podman made, found by MAC; nothing is

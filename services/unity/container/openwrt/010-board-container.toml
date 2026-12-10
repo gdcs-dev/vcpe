@@ -1,6 +1,6 @@
 # 010-board-container.toml      what this "hardware" is: a Podman container (OpenWrt image)
 #
-# As meta-unity's unity-container-image has it: ports wan, lan1 to lan3 on eth0 to eth3, and two
+# As meta-rdk-container's unity-container-image has it: ports wan, lan1 to lan3 on eth0 to eth3, and two
 # radios, wlan0 (2.4 GHz) and wlan1 (5 GHz). runtime-init-unity's 020-board-vcpe.toml points the
 # ports at the interfaces Podman made and names the manifest's radios (mac80211_hwsim's, on
 # vCPE's media); a radio that is not there is absent. No watchdog, no front panel, no sensors.

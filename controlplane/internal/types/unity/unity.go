@@ -1,5 +1,5 @@
 // Package unity implements the unity service type: Unity's home-router daemon,
-// unityd, from meta-unity's unity-container-image, running as a gateway.
+// unityd, from meta-rdk-container's unity-container-image, running as a gateway.
 //
 // Unity matches its ports (wan, lan1..lan3) to interfaces by name through a
 // board layer. vCPE renames nothing: netavark tears each veth down by the
@@ -33,7 +33,7 @@ const TypeName = "unity"
 const ProductRouter = "router"
 
 // WANPort is Unity's upstream port; LANPorts are its home-network ports, the
-// ports of meta-unity's container board layer.
+// ports of meta-rdk-container's container board layer.
 const WANPort = "wan"
 
 var LANPorts = []string{"lan1", "lan2", "lan3"}
@@ -124,7 +124,7 @@ func (serviceType) Description() string {
 }
 
 // DefaultImage is the unity image's repository, as the other types' are:
-// built from services/unity on localhost/unity-base (meta-unity's
+// built from services/unity on localhost/unity-base (meta-rdk-container's
 // unity-container-image, imported into Podman), as xb10's is on
 // localhost/xb10-dev.
 func (serviceType) DefaultImage() string { return "ghcr.io/gdcs-dev/unity" }

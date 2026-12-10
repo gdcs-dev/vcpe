@@ -26,7 +26,7 @@ import (
 const (
 	healthd = "/usr/local/bin/vcpe-healthd"
 	probe   = "/usr/local/bin/unity-health-probe"
-	// unityWeb is the image's unity-web (meta-unity's unity-web recipe).
+	// unityWeb is the image's unity-web (meta-rdk-container's unity-web recipe).
 	unityWeb = "/usr/bin/unity-web"
 )
 
@@ -125,7 +125,7 @@ func prepare(ctx context.Context, openwrt bool) ([]string, error) {
 			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the container has no health network to publish unity-web through")
 		}
 		if _, err := os.Stat(unityWeb); err != nil {
-			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the image has no %s: rebuild localhost/unity-base from meta-unity's unity-container-image with unity-web", unityWeb)
+			return nil, fmt.Errorf("UNITY_WEB_PORT is set, but the image has no %s: rebuild localhost/unity-base from meta-rdk-container's unity-container-image with unity-web", unityWeb)
 		}
 		if openwrt {
 			service := unityboot.ProcdService("unity-web for the host (config.web), out of Unity's firewall",
