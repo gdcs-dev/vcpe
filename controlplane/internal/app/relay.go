@@ -27,6 +27,10 @@ func runRelay(args []string) error {
 	if *adapter == "" || fs.NArg() != 0 {
 		return fmt.Errorf("usage: vcpe relay --adapter <name> [--dir <path>] [--vmnet <socket>]")
 	}
+	if !macosnet.ValidAdapter(*adapter) {
+		// It names the relay's socket and status files.
+		return fmt.Errorf("vcpe relay: --adapter %q is not an enN name", *adapter)
+	}
 	if *dir == "" {
 		d, err := macosnet.DefaultDir()
 		if err != nil {

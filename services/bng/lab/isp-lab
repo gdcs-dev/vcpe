@@ -58,3 +58,7 @@ fi
 
 say "up"
 wait
+# wag.sh's daemons are not this shell's children (it returns once they are
+# started), so with the WAG alone there is nothing to wait for: stay in the
+# foreground for them, as the sidecar must.
+exec sleep infinity

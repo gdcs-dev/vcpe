@@ -87,6 +87,11 @@ func renderLabEnv(l *Lab, devByRole, ipByRole map[string]string) (string, error)
 	if dev == "" || addr == "" {
 		return "", fmt.Errorf("role %q: the BNG has no static IPv4 interface on it", role)
 	}
+	if l.DiagPort != 0 && ipByRole["mgmt"] == "" {
+		// The diagnostics listen on the management address, where the
+		// BNG's published port arrives.
+		return "", fmt.Errorf("diagPort %d: the BNG has no static IPv4 interface on role \"mgmt\"", l.DiagPort)
+	}
 	onOff := func(b bool) string {
 		if b {
 			return "1"

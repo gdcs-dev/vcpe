@@ -51,6 +51,7 @@ type fakeHost struct {
 	t         *testing.T
 	dir       string
 	links     []string // the machine's interfaces
+	linksErr  error    // listing them fails with this, when set
 	afterBoot []string // its interfaces after a restart
 	vmStart   time.Time
 	agents    map[string]int // label -> pid
@@ -70,6 +71,9 @@ func (h *fakeHost) Run(ctx context.Context, stdin []byte, name string, args ...s
 	case strings.HasPrefix(call, "ps "):
 		return []byte(" 99 /opt/x/vfkit --cpus 4 --bootloader efi,variable-store=/m/podman-machine-default-efi --device virtio-rng\n"), nil
 	case call == "podman machine ssh -- ip -j link show":
+		if h.linksErr != nil {
+			return []byte("ssh: connection refused"), h.linksErr
+		}
 		var out []map[string]string
 		for _, l := range h.links {
 			out = append(out, map[string]string{"ifname": l})
@@ -284,5 +288,69 @@ func TestSetEngineKey(t *testing.T) {
 	}
 	if _, err := setEngineKey("[engine]\nhelper_binaries_dir = [\n \"/b\",\n]\n", "helper_binaries_dir", line); err == nil {
 		t.Error("a multi-line value was rewritten")
+	}
+}
+
+func TestMACIsOneAddressForEachAdapter(t *testing.T) {
+	if got := MAC("en13"); got != "02:76:63:70:65:0d" {
+		t.Fatalf("MAC(en13) = %s", got)
+	}
+	seen := map[string]string{}
+	for n := 0; n <= 999; n++ {
+		name := fmt.Sprintf("en%d", n)
+		mac := MAC(name)
+		if other, ok := seen[mac]; ok {
+			t.Fatalf("%s and %s share %s", other, name, mac)
+		}
+		seen[mac] = name
+	}
+	if mac := MAC("bridge0"); seen[mac] != "" {
+		t.Fatalf("MAC(bridge0) = %s, en's %s", mac, seen[mac])
+	}
+}
+
+func TestEnsureRefusesAGoRunBinary(t *testing.T) {
+	r := newRig(t, "en13")
+	r.cfg.Executable = "/var/folders/xy/T/go-build123456/b001/exe/vcpe"
+	err := Ensure(context.Background(), r.cfg, en13)
+	if err == nil || !strings.Contains(err.Error(), "go build -o bin/vcpe") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(r.host.calls) != 0 {
+		t.Fatalf("ran %v", r.host.calls)
+	}
+}
+
+func TestWaitForInterfacesReportsTheListingError(t *testing.T) {
+	r := newRig(t, "en13")
+	r.host.linksErr = fmt.Errorf("exit status 255")
+	r.cfg.Wait = 50 * time.Millisecond
+	err := r.cfg.waitForInterfaces(context.Background(), en13)
+	if err == nil || !strings.Contains(err.Error(), "exit status 255") || strings.Contains(err.Error(), "has no :") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWriteIfChangedKeepsASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "containers.conf")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "containers.conf")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeIfChanged(link, []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v %v", fi, err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "new\n" {
+		t.Fatalf("target = %q", data)
 	}
 }

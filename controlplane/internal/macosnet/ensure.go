@@ -88,6 +88,17 @@ func DefaultConfig(installHint string, allowDisruptive bool, out io.Writer) (Con
 	}, nil
 }
 
+// goRunBinary reports whether path is a binary `go run` built: one in a
+// go-build work directory, removed when the command exits.
+func goRunBinary(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if strings.HasPrefix(part, "go-build") {
+			return true
+		}
+	}
+	return false
+}
+
 // Label is the launchd label of an adapter's relay agent.
 func Label(adapter string) string { return "dev.vcpe.relay." + adapter }
 
@@ -112,6 +123,9 @@ func Ensure(ctx context.Context, c Config, adapters []Adapter) error {
 		if !adapterName.MatchString(a.Name) {
 			return fmt.Errorf("Mac adapter %q: not an enN name", a.Name)
 		}
+	}
+	if goRunBinary(c.Executable) {
+		return fmt.Errorf("the relay agents would run %s, which `go run` deletes as it exits; build vcpe (cd controlplane && go build -o bin/vcpe ./cmd/vcpe) and run that", c.Executable)
 	}
 
 	var noBridge []string
@@ -592,8 +606,10 @@ func (c Config) waitForInterfaces(ctx context.Context, adapters []Adapter) error
 		want = append(want, a.Interfaces()...)
 	}
 	var missing []string
+	var listErr error
 	err := c.poll(ctx, "the machine's adapter interfaces", func() bool {
 		links, err := c.machineLinks(ctx)
+		listErr = err
 		if err != nil {
 			return false
 		}
@@ -605,13 +621,22 @@ func (c Config) waitForInterfaces(ctx context.Context, adapters []Adapter) error
 		}
 		return len(missing) == 0
 	})
+	if err != nil && listErr != nil {
+		return fmt.Errorf("%w (last: %v)", err, listErr)
+	}
 	if err != nil {
 		return fmt.Errorf("the machine has no %s: %w", strings.Join(missing, ", "), err)
 	}
 	return nil
 }
 
+// writeIfChanged replaces path with data, unless it already holds them. A
+// symbolic link (containers.conf kept in a dotfiles repository, say) stays
+// one: what it points at is written.
 func writeIfChanged(path string, data []byte, mode os.FileMode) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, data) {
 		return nil
 	}

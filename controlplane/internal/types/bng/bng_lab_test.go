@@ -53,6 +53,13 @@ func node(t *testing.T, text string) yaml.Node {
 
 func renderRig(t *testing.T, cfg string) (render.Result, error) {
 	t.Helper()
+	return renderRigWithMgmt(t, cfg, "10.10.20.10")
+}
+
+// renderRigWithMgmt renders the rig's BNG with mgmtIPv4 on its management
+// interface ("" for none).
+func renderRigWithMgmt(t *testing.T, cfg, mgmtIPv4 string) (render.Result, error) {
+	t.Helper()
 	bng.Register()
 	dep := plan.Deployment{
 		Name: "boardrig",
@@ -69,7 +76,7 @@ func renderRig(t *testing.T, cfg string) (render.Result, error) {
 		Instances: []plan.Instance{{
 			Index: 0,
 			Interfaces: []plan.Interface{
-				{Role: "mgmt", Network: "boardrig-mgmt", Device: "mgmt0", MAC: "02:00:00:00:00:01", IPv4: "10.10.20.10"},
+				{Role: "mgmt", Network: "boardrig-mgmt", Device: "mgmt0", MAC: "02:00:00:00:00:01", IPv4: mgmtIPv4},
 				{Role: "wan", Network: "boardrig-wan", Device: "wan0", MAC: "02:00:00:00:00:02", IPv4: "10.42.0.254", Addressing: "static"},
 			},
 		}},
@@ -157,6 +164,15 @@ func TestBNGWithoutLabHasNoSidecar(t *testing.T) {
 func TestBNGLabNeedsAnAddressOnItsRole(t *testing.T) {
 	if _, err := renderRig(t, rigAccess+"lab: { role: cm, iperf3: true }\n"); err == nil || !strings.Contains(err.Error(), `role "cm"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBNGLabDiagPortNeedsAManagementAddress(t *testing.T) {
+	if _, err := renderRigWithMgmt(t, rigAccess+"lab: { iperf3: true, diagPort: 47901 }\n", ""); err == nil || !strings.Contains(err.Error(), `role "mgmt"`) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := renderRigWithMgmt(t, rigAccess+"lab: { iperf3: true }\n", ""); err != nil {
+		t.Fatalf("a lab without a diagnostics port needs no management address: %v", err)
 	}
 }
 

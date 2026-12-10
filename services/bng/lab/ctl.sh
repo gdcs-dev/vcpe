@@ -29,8 +29,10 @@ while read -r line; do
             wait
             echo "== hot0"; cat /tmp/cap-hot0
             echo "== $LAB_DEV gre"; cat /tmp/cap-gre ;;
-        svc|svc\ *) python3 "$D/services.py" ${line#svc} 2>&1 ;;
-        *) echo "isp ctl: wag | accepted | cap | svc …" ;;
+        # services.py's faults and state, never its serve (the running one's).
+        svc|svc\ fault\ *|svc\ dns\ *|svc\ dnsserver\ *|svc\ clear|svc\ show)
+            python3 "$D/services.py" ${line#svc} 2>&1 ;;
+        *) echo "isp ctl: wag | accepted | cap | svc fault|dns|dnsserver|clear|show …" ;;
     esac
     echo .
 done

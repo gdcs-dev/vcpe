@@ -26,6 +26,10 @@ type Adapter struct {
 // accepts: it goes into file names, launchd labels and shell commands.
 var adapterName = regexp.MustCompile(`^en[0-9]{1,3}$`)
 
+// ValidAdapter reports whether name is an enN name, the only adapter names
+// this package (and `vcpe relay`) accepts.
+func ValidAdapter(name string) bool { return adapterName.MatchString(name) }
+
 // IsMacAdapter reports whether the Mac has an Ethernet adapter of this name.
 func IsMacAdapter(name string) bool {
 	if !adapterName.MatchString(name) {
@@ -36,17 +40,21 @@ func IsMacAdapter(name string) bool {
 }
 
 // MAC is the fixed address of the machine's NIC on an adapter:
-// 02:76:63:70:65:NN ("vcpe" after the locally administered 02), NN being N of
-// enN, so the machine's .link files can name the NIC whatever order vfkit adds
-// it in.
+// 02:76:63:70:HH:LL ("vcpe" after the locally administered 02), HH:LL being
+// 0x6500 plus N of enN (02:76:63:70:65:0d for en13; en256 to en999 run on
+// into 66 to 68), one address for each name ValidAdapter accepts, so the
+// machine's .link files can name the NIC whatever order vfkit adds it in.
+// Any other name, which nothing here accepts, falls back on a hash of it.
 func MAC(name string) string {
-	last := byte(0)
-	if n, err := strconv.Atoi(strings.TrimPrefix(name, "en")); err == nil && strings.HasPrefix(name, "en") && n >= 0 && n < 256 {
-		last = byte(n)
+	n := 0
+	if ValidAdapter(name) {
+		n, _ = strconv.Atoi(strings.TrimPrefix(name, "en"))
+		n += 0x6500
 	} else {
-		last = sha256.Sum256([]byte(name))[0]
+		sum := sha256.Sum256([]byte(name))
+		n = 0x6900 | int(sum[0])
 	}
-	return fmt.Sprintf("02:76:63:70:65:%02x", last)
+	return fmt.Sprintf("02:76:63:70:%02x:%02x", n>>8, n&0xff)
 }
 
 // FromNetworks returns the Mac adapters that a deployment's macvlan and

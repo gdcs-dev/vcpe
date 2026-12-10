@@ -19,7 +19,9 @@ mode=install
 if [ "${1-}" = uninstall ]; then mode=uninstall; shift; fi
 [ $# -gt 0 ] || { echo "usage: sudo $0 [uninstall] ADAPTER..." >&2; exit 2; }
 for iface in "$@"; do
-    case $iface in en[0-9]*) ;; *) echo "socket_vmnet: $iface is not an enN adapter" >&2; exit 2 ;; esac
+    # enN, N of one to three digits, as vcpe accepts: the name goes into
+    # paths this writes and removes as root.
+    case $iface in en[0-9]|en[0-9][0-9]|en[0-9][0-9][0-9]) ;; *) echo "socket_vmnet: $iface is not an enN adapter" >&2; exit 2 ;; esac
 done
 
 if [ $mode = install ]; then

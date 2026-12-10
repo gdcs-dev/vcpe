@@ -73,6 +73,9 @@ def main():
                            check=True, capture_output=True, text=True).stdout.split()
     added = set(p.lstrip("/") for p in diff.get("added") or [])
     etc = [p for p in etc if p not in kinds or p in added]
+    # tar takes an added directory with all it holds: not its entries again.
+    dirs = set(p for p in etc if p in kinds)
+    etc = [p for p in etc if not any(p.startswith(d + "/") for d in dirs)]
     deleted = [p for p in diff.get("deleted") or [] if p.startswith("/etc/")]
     if deleted:
         print("not staged (the XB10 deleted them; the unity image keeps them): " + " ".join(deleted))
