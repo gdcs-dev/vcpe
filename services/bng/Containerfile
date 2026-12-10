@@ -11,6 +11,7 @@ RUN apt-get update \
    dnsmasq \
    gettext-base \
    iproute2 \
+   iperf3 \
    iptables \
    iputils-ping \
    isc-dhcp-server \
@@ -18,11 +19,14 @@ RUN apt-get update \
    mosquitto \
    mosquitto-clients \
    ndisc6 \
+   nftables \
    ntp \
+   openssl \
    procps \
    python3 \
    python3-pip \
    radvd \
+   socat \
    tcpdump \
    tini \
    vlan \
@@ -42,6 +46,9 @@ COPY container/management-dns.sh /usr/local/bin/management-dns.sh
 COPY container/health-probe.sh /usr/local/bin/bng-health-probe
 COPY container/healthcheck.sh /usr/local/bin/healthcheck.sh
 COPY assets/dhcpd-notify.sh /etc/dhcpd-notify.sh
+# The isp-lab sidecar (BNG config.lab): the same image, this entrypoint.
+COPY lab/isp-lab /usr/local/bin/isp-lab
+COPY lab/services.py lab/wag.sh lab/ctl.sh lab/portal.py /usr/share/isp-lab/
 
 RUN chmod +x /usr/local/bin/runtime-init-bng /usr/local/bin/vcpe-healthd \
    /usr/local/bin/bng-health-probe \
@@ -49,7 +56,8 @@ RUN chmod +x /usr/local/bin/runtime-init-bng /usr/local/bin/vcpe-healthd \
    /usr/local/bin/start-services.sh \
    /usr/local/bin/management-dns.sh \
    /usr/local/bin/healthcheck.sh \
-   /etc/dhcpd-notify.sh
+   /etc/dhcpd-notify.sh \
+   /usr/local/bin/isp-lab
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/runtime-init-bng"]
 CMD ["/usr/local/bin/bng-legacy-entrypoint.sh"]

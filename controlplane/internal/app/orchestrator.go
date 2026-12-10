@@ -115,6 +115,11 @@ func runApply(opts Options) (daemon.CommandResponse, error) {
 	if disruptive && !opts.AllowDisruptive {
 		return daemon.CommandResponse{}, fmt.Errorf("apply blocked: disruptive changes detected (%s); re-run with --allow-disruptive to proceed", strings.Join(reasons, "; "))
 	}
+	if !skipRuntime() {
+		if err := ensureMacAdapters(context.Background(), doc, opts.AllowDisruptive); err != nil {
+			return daemon.CommandResponse{}, fmt.Errorf("apply blocked: %w", err)
+		}
+	}
 
 	opID, err := ps.StartOperation("apply", opts.ManifestPath)
 	if err != nil {
@@ -761,7 +766,7 @@ func applyComposeLifecycle(ctx context.Context, stateRoot, opID string, dep plan
 			for _, instance := range svc.Instances {
 				replicas = append(replicas, instance.ComposeServiceName(svc.Name))
 			}
-			req.Services = replicas
+			req.Services = withCompanions(composeFile, replicas)
 		} else if len(delta.ToRemove) == 0 && len(delta.ToAdd) > 0 && usesIndexedNames {
 			// Scale-up only for indexed-naming types (generic-container): pass
 			// just the new services so existing replicas are untouched.
@@ -769,7 +774,9 @@ func applyComposeLifecycle(ctx context.Context, stateRoot, opID string, dep plan
 			for _, idx := range delta.ToAdd {
 				newServices = append(newServices, fmt.Sprintf("%s-%d", svc.Name, idx+1))
 			}
-			req.Services = newServices
+			// With their sidecars (a BNG's isp-lab): otherwise a first deploy
+			// leaves them uncreated until the next full up.
+			req.Services = withCompanions(composeFile, newServices)
 		}
 		// compose up handles --remove-orphans (for scale-down) and creates
 		// missing services (for scale-up / first deploy).

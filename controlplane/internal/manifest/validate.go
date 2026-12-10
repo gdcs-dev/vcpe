@@ -499,7 +499,7 @@ func validateServiceAttachments(svc Service, networks map[string][]netip.Prefix,
 				return err
 			}
 		}
-		if err := validateAddressing(svc.Name, iface); err != nil {
+		if err := validateAddressing(svc.Name, svc.Type, iface); err != nil {
 			return err
 		}
 		if iface.DefaultRoute {
@@ -655,12 +655,18 @@ func validLinuxInterfaceName(name string) bool {
 	return name != "" && name != "." && name != ".." && utf8.ValidString(name) && len([]byte(name)) <= 15 && !strings.ContainsAny(name, "/:\x00")
 }
 
+// noneAddressingType is the one service type whose entrypoint honours
+// addressing: none (types/genericcontainer's TypeName; the other types'
+// entrypoints would take an unknown mode for dhcp).
+const noneAddressingType = "generic-container"
+
 // validateAddressing enforces the addressing/address consistency rule: static
-// requires an explicit ipv4/ipv6, dhcp (explicit or defaulted) forbids one.
+// requires an explicit ipv4/ipv6, dhcp (explicit or defaulted) and none forbid
+// one, and none is a generic container's only.
 // Bridge-enslaved interfaces are exempt since the bridge, not the member port,
 // carries an address. There is deliberately no check against a service's own
 // config (e.g. a DHCP-server role misconfigured as dhcp) — see design.md.
-func validateAddressing(service string, iface Interface) error {
+func validateAddressing(service, serviceType string, iface Interface) error {
 	if iface.Bridge != "" {
 		return nil
 	}
@@ -677,8 +683,15 @@ func validateAddressing(service string, iface Interface) error {
 		if iface.IPv4 == "" && iface.IPv6 == "" {
 			return fmt.Errorf("service %q interface role %q sets addressing: %s but declares no ipv4/ipv6 address", service, iface.Role, AddressingStatic)
 		}
+	case AddressingNone:
+		if serviceType != noneAddressingType {
+			return fmt.Errorf("service %q interface role %q sets addressing: %s, which only a %s accepts", service, iface.Role, AddressingNone, noneAddressingType)
+		}
+		if iface.IPv4 != "" || iface.IPv6 != "" {
+			return fmt.Errorf("service %q interface role %q declares an ipv4/ipv6 address but addressing is %q: an unaddressed interface takes none", service, iface.Role, AddressingNone)
+		}
 	default:
-		return fmt.Errorf("service %q interface role %q has invalid addressing %q: must be %q or %q", service, iface.Role, iface.Addressing, AddressingDHCP, AddressingStatic)
+		return fmt.Errorf("service %q interface role %q has invalid addressing %q: must be %q, %q or %q", service, iface.Role, iface.Addressing, AddressingDHCP, AddressingStatic, AddressingNone)
 	}
 	return nil
 }

@@ -20,6 +20,10 @@ import (
 func ExecuteCLI(prog string, args []string, version string) error {
 	types.Register()
 
+	if len(args) > 0 && args[0] == "relay" {
+		return runRelay(args[1:])
+	}
+
 	opts, err := parseArgs(prog, args)
 	if errors.Is(err, flag.ErrHelp) {
 		if opts.Command == "" {

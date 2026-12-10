@@ -1,6 +1,6 @@
-# vCPE's unity service: Unity's home router, unityd, from meta-unity's
-# unity-container-image, which meta-unity's scripts/podman-import.sh imports
-# into Podman as localhost/unity-base:latest (see README.md, "Unity"). This
+# vCPE's unity service: Unity's home router, unityd, from meta-rdk-container's
+# unity-container-image (the xb10 tree), which its scripts/podman-import.sh
+# imports into Podman as localhost/unity-base:latest (see README.md, "Unity"). This
 # adds vCPE's runtime pieces to it:
 #   runtime-init-unity   the entrypoint: Unity's port layer (each port on the
 #                        interface Podman made, found by MAC; nothing is
@@ -11,6 +11,33 @@
 #                        unityd.service takes those layers (UNITY_ARGS)
 #   vcpe-healthd         the health endpoint (:9878 in netns vcpe-health),
 #                        with unity-health-probe asking unityd over its socket
+# and vCPE's edits to the RDK-B configuration, the ones services/xb10 makes,
+# so the two images' configuration is the same (meta-rdk-container's
+# unity-container-image carries every configuration file
+# rdkb-container-image has; scripts/unity-conf-audit.py there checks it):
+#   webpa, webconfig     talaria/themis and vCPE's webconfig service, for every
+#                        partner in partners_defaults.json
+#   XConf endpoints      every XConf URL (partners_defaults.json, rfc.properties,
+#                        dcm.properties, utopia's system defaults) points at
+#                        https://xconfwebconfig:9443, keeping its path
+#   dev PKI              from scripts/make-dev-pki (container/pki, a copy of
+#                        services/xb10's): its CA joins the trust store, the
+#                        dev gateway certificate is the device certificate
+#                        (/nvram/certs/devicecert_1.pk12) and its password is
+#                        credentials cfgDynamicxpki and kquhqtoczcbx in
+#                        /etc/rdkb-sim/rdkconfig. Development only.
+#   usp_factory_reset.conf
+#                        the USP agent's controller: vCPE's Oktopus over STOMP
+#   /nvram, /opt, /etc   what a running XB10 has in /nvram and /opt once it
+#                        has settled (syscfg, PSM's backup, the RFC store, DCM,
+#                        the agents' databases, ...) and the files its services
+#                        write in /etc as it boots (ripd.conf, ssmtp.conf, the
+#                        syslog.conf link, dibbler's, ...), which Unity has no
+#                        services to write: container/xb10-nvram.tar, staged by
+#                        scripts/stage-xb10-nvram (its notes say what it leaves
+#                        out)
+# The xb10 image's programs for these (configparamgen-dev, vcpe-dcm-settings)
+# are not here: the RDK-B services that would use them are not either.
 ARG BASE_IMAGE=localhost/unity-base:latest
 FROM ${BASE_IMAGE}
 
@@ -20,7 +47,33 @@ ARG TARGETARCH
 COPY container/platforms/${TARGETOS}-${TARGETARCH}/runtime-init-unity /usr/local/bin/runtime-init-unity
 COPY container/platforms/${TARGETOS}-${TARGETARCH}/vcpe-healthd /usr/local/bin/vcpe-healthd
 COPY container/health-probe.sh /usr/local/bin/unity-health-probe
-RUN chmod 0755 /usr/local/bin/runtime-init-unity /usr/local/bin/vcpe-healthd /usr/local/bin/unity-health-probe
+COPY container/usp_factory_reset.conf /etc/usp-pa/usp_factory_reset.conf
+COPY container/pki/ /tmp/vcpe-pki/
+ADD container/xb10-nvram.tar /
+RUN chmod 0755 /usr/local/bin/runtime-init-unity /usr/local/bin/vcpe-healthd /usr/local/bin/unity-health-probe \
+    && sed -i -r \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.Server\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://talaria:6200#' \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.TokenServer\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://themis:6501#' \
+        -e 's#("Device\.X_RDKCENTRAL-COM_Webpa\.DNSText\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1webpa#' \
+        -e 's#("Device\.X_RDK_WebConfig\.URL"[[:space:]]*:[[:space:]]*")[^"]*#\1http://webconfig:9000/api/v1/device/{mac}/config#' \
+        /etc/partners_defaults.json \
+    && ! grep -qE '"Device\.X_RDKCENTRAL-COM_Webpa\.(Server|TokenServer)\.URL"[[:space:]]*:[[:space:]]*"https' /etc/partners_defaults.json \
+    && ! grep -qE '"Device\.X_RDK_WebConfig\.URL"[[:space:]]*:[[:space:]]*"(https|")' /etc/partners_defaults.json \
+    && xconf_hosts='(secure|recovery|ci)\.xconfds\.coast\.xcal\.tv\.invalid|xconf\.xcal\.tv\.invalid|xconf\.xdp\.eu-1\.xcal\.tv\.invalid' \
+    && for f in $(grep -rlsE "https?://(${xconf_hosts})" /etc /lib/rdk /usr/ccsp); do \
+           sed -i -r "s#https?://(${xconf_hosts})#https://xconfwebconfig:9443#g" "$f"; \
+       done \
+    && left=$(grep -rlsE "https?://(${xconf_hosts})" /etc /lib/rdk /usr/ccsp || true) \
+    && { [ -z "$left" ] || { echo "XConf URLs left in: $left" >&2; false; }; } \
+    && grep -q 'RFC_CONFIG_SERVER_URL=https://xconfwebconfig:9443/featureControl/getSettings' /etc/rfc.properties \
+    && cp /tmp/vcpe-pki/ca.crt /etc/ssl/certs/vcpe-dev-ca.pem \
+    && cat /tmp/vcpe-pki/ca.crt >>/etc/ssl/certs/ca-certificates.crt \
+    && ln -sf vcpe-dev-ca.pem "/etc/ssl/certs/$(openssl x509 -hash -noout -in /tmp/vcpe-pki/ca.crt).0" \
+    && install -d -m 0700 /nvram/certs /etc/rdkb-sim/rdkconfig \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pk12 /nvram/certs/devicecert_1.pk12 \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pass /etc/rdkb-sim/rdkconfig/cfgDynamicxpki \
+    && install -m 0600 /tmp/vcpe-pki/devicecert_1.pass /etc/rdkb-sim/rdkconfig/kquhqtoczcbx \
+    && rm -rf /tmp/vcpe-pki
 
 # The product (only the router for now) comes from the manifest's config as
 # UNITY_PRODUCT; runtime-init-unity runs /sbin/init itself. The base image's

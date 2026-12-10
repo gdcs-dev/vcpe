@@ -88,7 +88,7 @@ spec:
               leaseSeconds: 3600
     # Unity: each interface's device names the Unity port it is (wan, lan1 to
     # lan3). The image is built from services/unity on localhost/unity-base,
-    # meta-unity's image imported into Podman, as the XB10's is on
+    # meta-rdk-container's Unity image imported into Podman, as the XB10's is on
     # localhost/xb10-dev.
     - name: unity
       type: unity

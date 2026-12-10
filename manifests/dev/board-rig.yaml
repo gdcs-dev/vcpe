@@ -1,0 +1,179 @@
+apiVersion: vcpe.dev/v1
+kind: Deployment
+metadata:
+  name: boardrig
+  labels:
+    scenario: board-rig
+  annotations:
+    description: "A physical board's ISP on the Mac's en10 and its LAN on en13 (platform/macos/README.md)"
+spec:
+  maxReplicasPerService: 1
+  maxActiveDeployments: 10
+  #
+  #   [internet] ── gvproxy ── Podman machine
+  #        |
+  #   mgmt bridge (10.10.20.0/24) ── BNG mgmt0 (default route; MASQUERADE)
+  #        |                       ── webpa, webconfig (the board reaches them
+  #        |                          by name: the BNG's DNS, then its NAT)
+  #   wan: macvlan on en10 (the Mac's, via vcpe up's relay) ── BNG wan0 10.42.0.254
+  #        |                                                DHCP 10.42.0.2 only
+  #   the board's WAN jack (the rig's address for it, 10.42.0.2)
+  #   bng-1-lab (the BNG's namespace): iperf3 :5201, sN.test 10.42.1.N:443,
+  #     DNS 10.42.1.53/.54, the hotspot WAG (gretap to 10.42.0.2, VLAN 102),
+  #     diagnostics on the Mac's 127.0.0.1:47901
+  #
+  #   the board's LAN jack (lan1) ── en13 (the Mac's, via vcpe up's relay)
+  #        lan:   macvlan on en13            ── lan-1 lan0: dev1…dev8
+  #        lan20: macvlan on en13.20         ── lan-1 lan20: gst1
+  #        lan30: macvlan on en13.30         ── lan-1 lan30: iot1
+  #        lan40: macvlan on en13.40         ── lan-1 lan40: hot1 (the hotspot)
+  #   lan-1 (services/lan-lab): unity-os's LAN VM; its control port on the
+  #     Mac's 127.0.0.1:47900 for unity-os tools/board/lan.py do …
+  #
+  # The Mac's en10 keeps 10.42.0.1 (the rig's controller, unity-iperf). The
+  # parents are the Mac's adapters: vcpe up gives the machine NICs of the same
+  # names (platform/macos/README.md). Once, as root:
+  # sudo platform/macos/install-socket-vmnet.sh en10 en13.
+  networks:
+    - role: mgmt
+      ipv4:
+        cidr: 10.10.20.0/24
+        gateway: 10.10.20.1
+        pool: { start: 10.10.20.10, end: 10.10.20.250 }
+    - role: wan
+      driver: macvlan
+      driverOptions:
+        parent: en10
+      ipamDriver: none
+      ipv4:
+        cidr: 10.42.0.0/24
+        gateway: 10.42.0.254
+        pool: { start: 10.42.0.2, end: 10.42.0.2 }
+    # The board's LAN and its VLANs: the board's own addresses; nothing of
+    # vCPE's is addressed on them (the LAN's ports are addressing: none).
+    - role: lan
+      driver: macvlan
+      driverOptions:
+        parent: en13
+      ipamDriver: none
+      ipv4: { cidr: 192.168.1.0/24, gateway: 192.168.1.1 }
+    - role: lan20
+      driver: macvlan
+      driverOptions:
+        parent: en13.20
+      ipamDriver: none
+      ipv4: { cidr: 10.43.20.0/24, gateway: 10.43.20.1 }
+    - role: lan30
+      driver: macvlan
+      driverOptions:
+        parent: en13.30
+      ipamDriver: none
+      ipv4: { cidr: 10.43.30.0/24, gateway: 10.43.30.1 }
+    - role: lan40
+      driver: macvlan
+      driverOptions:
+        parent: en13.40
+      ipamDriver: none
+      ipv4: { cidr: 10.99.0.0/24, gateway: 10.99.0.1 }
+  services:
+    - name: bng
+      type: bng
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/bng
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/bng
+        containerfile: services/bng/Containerfile
+      interfaces:
+        - { role: mgmt, device: mgmt0, defaultRoute: true }
+        - { role: wan, device: wan0, ipv4: "10.42.0.254", addressing: static }
+      config:
+        access:
+          - role: wan
+            dhcp4:
+              subnet: 10.42.0.0/24
+              ranges:
+                - { start: 10.42.0.2, end: 10.42.0.2 }
+              options:
+                routers: 10.42.0.254
+                ntp-servers: 10.42.0.254
+              leaseSeconds: 3600
+        # The rig ISP's own zone (unity-os service-names.md § 2), as its VM
+        # served it: the controller and image stores at the Mac, the media
+        # at the camera; .test forwarded to the web services' DNS (the lab).
+        dns:
+          localDomains: [isp.test]
+          hosts:
+            - { name: controller.isp.test, address: 10.42.0.1 }
+            - { name: images.isp.test, address: 10.42.0.1 }
+            - { name: objects.isp.test, address: 10.42.0.1 }
+            - { name: media.isp.test, address: 10.42.0.253 }
+          forward:
+            - { domain: test, servers: [10.42.1.53, 10.42.1.54] }
+        # The rig ISP's lab, in a sidecar in the BNG's namespace, so all of
+        # it answers at 10.42.0.254 as the board's plans and the rig's
+        # tools expect (unity-os isp.py do … on 127.0.0.1:47901).
+        lab:
+          role: wan
+          iperf3: true
+          webFaults: true
+          diagPort: 47901
+          wag: { peer: 10.42.0.2, vlan: 102, session: 300 }
+    # WebPA and WebConfig, as in xb10.yaml: on the mgmt network. The board's
+    # lease names the BNG as its resolver, whose DNS answers webpa (and
+    # talaria, scytale, petasos, ...) and webconfig, and the BNG masquerades
+    # the board's traffic onto mgmt. An RDK-B image's parodus and webcfg use
+    # them; Unity on OpenWrt has no client for either.
+    - name: webpa
+      type: webpa
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webpa
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webpa
+        containerfile: services/webpa/Containerfile
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
+    - name: webconfig
+      type: webconfig
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/webconfig
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/webconfig
+      interfaces:
+        - { role: mgmt }
+      dependsOn: [bng]
+    # The rig's LAN: unity-os's LAN VM as a generic container. Its ports are
+    # unaddressed; its devices are namespaces inside it, each leased by the
+    # board (services/lan-lab/lan-lab).
+    - name: lan
+      type: generic-container
+      replicas: 1
+      image:
+        repository: ghcr.io/gdcs-dev/lan-lab
+        tag: dev
+        pullPolicy: build-if-missing
+        buildContext: services/lan-lab
+        containerfile: services/lan-lab/Containerfile
+      interfaces:
+        # The default route answers the control port's forward (from gvproxy).
+        - { role: mgmt, device: mgmt0, defaultRoute: true }
+        - { role: lan, device: lan0, addressing: none }
+        - { role: lan20, device: lan20, addressing: none }
+        - { role: lan30, device: lan30, addressing: none }
+        - { role: lan40, device: lan40, addressing: none }
+      config:
+        privileged: true
+        command: [/usr/local/bin/lan-lab]
+        env:
+          LAN_DEVICES: "8"
+          LAN_PORT: lan0
+          LAN_PORT_20: lan20
+          LAN_PORT_30: lan30
+          LAN_PORT_40: lan40
+        ports: ["127.0.0.1:47900:7000"]

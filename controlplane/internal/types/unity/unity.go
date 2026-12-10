@@ -1,5 +1,5 @@
 // Package unity implements the unity service type: Unity's home-router daemon,
-// unityd, from meta-unity's unity-container-image, running as a gateway.
+// unityd, from meta-rdk-container's unity-container-image, running as a gateway.
 //
 // Unity matches its ports (wan, lan1..lan3) to interfaces by name through a
 // board layer. vCPE renames nothing: netavark tears each veth down by the
@@ -33,7 +33,7 @@ const TypeName = "unity"
 const ProductRouter = "router"
 
 // WANPort is Unity's upstream port; LANPorts are its home-network ports, the
-// ports of meta-unity's container board layer.
+// ports of meta-rdk-container's container board layer.
 const WANPort = "wan"
 
 var LANPorts = []string{"lan1", "lan2", "lan3"}
@@ -44,9 +44,11 @@ var defaultLANAddress = netip.MustParsePrefix("192.168.1.1/24")
 
 var leasePattern = regexp.MustCompile(`^[1-9][0-9]*[smhd]$`)
 
-// BoardHostname is unity-image's hostname (the BSP's /etc/hostname on the
-// BPI-R4), which the container takes for parity: the runtime sets a
-// container's hostname, so the image cannot.
+// BoardHostname is the name the runtime gives the container: the BPI-R4's
+// (the BSP's /etc/hostname), which the OpenWrt image keeps. An image with
+// the RDK-B configuration (meta-rdk-container's unity-container-image) renames
+// itself as it starts, as the XB10 does, from utopia's system defaults'
+// $hostname (runtime-init-unity; unityboot.RDKHostname): Docsis-Gateway.
 const BoardHostname = "Filogic-GW"
 
 // startupContractPath is where the container finds its startup contract.
@@ -124,7 +126,7 @@ func (serviceType) Description() string {
 }
 
 // DefaultImage is the unity image's repository, as the other types' are:
-// built from services/unity on localhost/unity-base (meta-unity's
+// built from services/unity on localhost/unity-base (meta-rdk-container's
 // unity-container-image, imported into Podman), as xb10's is on
 // localhost/xb10-dev.
 func (serviceType) DefaultImage() string { return "ghcr.io/gdcs-dev/unity" }

@@ -729,3 +729,65 @@ func TestGenericContainerProbeHelperInheritsWorkloadTransport(t *testing.T) {
 		t.Errorf("workload service missing its own published ports: %#v", workload)
 	}
 }
+
+// TestGenericContainerNoneAddressingRunsNoDHCP verifies that an interface
+// with addressing: none is brought up and left alone: no DHCP client, no
+// address, and the workload still starts.
+func TestGenericContainerNoneAddressingRunsNoDHCP(t *testing.T) {
+	output, err := runEntrypoint(t, renderEntrypoint(t), []string{
+		"IFACE_LAN_DEVICE=lan0",
+		"IFACE_LAN_ADDRESSING=none",
+		"IFACE_LAN_IPV4=",
+	})
+	if err != nil {
+		t.Fatalf("entrypoint: %v\n%s", err, output)
+	}
+	if strings.Contains(output, "udhcpc-called") {
+		t.Fatalf("an unaddressed interface ran DHCP:\n%s", output)
+	}
+	if !strings.Contains(output, "workload-started") {
+		t.Fatalf("the workload did not start:\n%s", output)
+	}
+}
+
+func renderPrivilegeCompose(t *testing.T, config string) map[string]any {
+	t.Helper()
+	genericcontainer.Register()
+	serviceType, _ := typeregistry.Lookup("generic-container")
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(config), &node); err != nil {
+		t.Fatal(err)
+	}
+	service := plan.Service{
+		Name: "lan", Type: "generic-container", Replicas: 1,
+		Image:     manifest.Image{Repository: "ghcr.io/gdcs-dev/lan-lab", Tag: "dev"},
+		Config:    *node.Content[0],
+		Instances: []plan.Instance{{Index: 0}},
+	}
+	result, err := serviceType.Renderer().Render(context.Background(), render.Input{Deployment: plan.Deployment{Name: "rig"}, Service: service})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range result.Artifacts {
+		if artifact.Key == "compose.yaml" {
+			var document map[string]any
+			if err := yaml.Unmarshal([]byte(artifact.Content), &document); err != nil {
+				t.Fatal(err)
+			}
+			return document
+		}
+	}
+	t.Fatal("compose artifact not found")
+	return nil
+}
+
+func TestGenericContainerPrivilegedOnlyWhenAsked(t *testing.T) {
+	asked := composeService(t, renderPrivilegeCompose(t, "privileged: true\ncommand: [/usr/local/bin/lan-lab]"), "lan-1")
+	if asked["privileged"] != true {
+		t.Fatalf("privileged: true not rendered: %#v", asked)
+	}
+	plain := composeService(t, renderPrivilegeCompose(t, "command: [/usr/local/bin/lan-lab]"), "lan-1")
+	if _, ok := plain["privileged"]; ok {
+		t.Fatalf("privileged rendered without being asked: %#v", plain)
+	}
+}

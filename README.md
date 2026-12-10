@@ -253,19 +253,22 @@ address from the BNG by DHCP, and it bridges its lan ports into its home
 network, which it serves with DHCP and DNS (192.168.1.1/24, pool
 .100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG and
 Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
-`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), its hostname
-`Filogic-GW`, and its time from the BNG, whose DHCP names its NTP server
-(`ntp-servers`, option 42). A client joins the SSID on the 5 GHz radio (its
+`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), and its time
+from the BNG, whose DHCP names its NTP server (`ntp-servers`, option 42). Its
+hostname is the XB10's, `Docsis-Gateway`: as the XB10 does when it boots, it
+names itself from its RDK-B configuration (utopia's `$hostname`). The OpenWrt
+image (`manifests/dev/unity-openwrt.yaml`) keeps the BPI-R4's, `Filogic-GW`. A client joins the SSID on the 5 GHz radio (its
 `medium` picks the radio); a wired one may join any lan port.
 
 The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
 `services/unity`. Its base, like the XB10's (`localhost/rdkb-sim-dev`), is local:
-meta-unity's `unity-container-image`, built in the `builder-20.04` container
-and imported into Podman as `localhost/unity-base:latest`:
+meta-rdk-container's `unity-container-image` (the xb10 tree), built in the
+`builder-20.04` container and imported into Podman as
+`localhost/unity-base:latest`:
 
 ```bash
-podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/bpi && source openembedded-core/oe-init-build-env build-bananapi4-rdk-broadband >/dev/null && bitbake unity-container-image'
-podman exec builder-20.04 cat /home/stepherg/projects/bpi/meta-unity/scripts/podman-import.sh | sh
+podman exec -u stepherg builder-20.04 bash -c 'cd /home/stepherg/projects/xb10 && source meta-rdk-container/scripts/setup-build.sh >/dev/null && bitbake unity-container-image'
+podman exec builder-20.04 cat /home/stepherg/projects/xb10/meta-rdk-container/scripts/podman-import.sh | IMAGE=unity-container-image sh
 vcpe up --manifest manifests/dev/unity.yaml
 ```
 
@@ -305,8 +308,8 @@ before anyone outside the organization can pull it.
   same port inside keeps `unity-web`'s Host check, which answers only
   `localhost:<port>` and `127.0.0.1:<port>`. It has no authentication, so it
   is published on the host's loopback only, and a service with `web` has one
-  replica. The image needs `unity-web` (meta-unity's `unity-container-image`
-  since it was added there).
+  replica. The image needs `unity-web`, which meta-rdk-container's
+  `unity-container-image` installs.
 - **systemd:** the container runs as the BPI-R4 does: systemd is PID 1 and
   runs `unityd` under `unityd.service`, with bash, busybox's syslog and the
   journal (the units that would act on the Podman machine are masked in the
@@ -338,6 +341,47 @@ before anyone outside the organization can pull it.
   6 GHz. The passphrase becomes
   Unity's secret `wifi/<network>`. Clients are `generic-container` station
   radios on the same medium and wireless network, as with the gateway.
+
+#### Unity on OpenWrt
+
+`manifests/dev/unity-openwrt.yaml` is the same deployment on OpenWrt: Unity's
+`unityd` and `unity-web` as OpenWrt packages, under procd, from the
+openwrt-unity feed's source build (OpenWrt 25.12.6 with the BPI-R4's
+packages, arm64). Its base is that build's root filesystem tarball, imported
+into Podman as `localhost/openwrt-unity:latest` by the feed's
+`scripts/podman-import.sh`; the image is `ghcr.io/gdcs-dev/unity-openwrt`,
+built from `services/unity/Containerfile.openwrt` (the manifest's
+`image.containerfile`) with the same `runtime-init-unity`. Its subnets and
+web port (`http://localhost:9091`) differ from `unity.yaml`'s, so both can
+run:
+
+```bash
+sh ~/projects/rdkb/openwrt-unity/scripts/podman-import.sh
+vcpe up --manifest manifests/dev/unity-openwrt.yaml
+```
+
+- **procd:** on an OpenWrt image (`/etc/openwrt_release`),
+  `runtime-init-unity` writes vCPE's layers and secrets into
+  `/etc/config/unityd` (its `layers` list and `secrets` option) in place of
+  `UNITY_ARGS`, and `vcpe-healthd` and the host's `unity-web` as procd
+  services (`/etc/init.d/vcpe-healthd`, `vcpe-unity-web`, run with
+  `ip netns exec vcpe-health`), then hands PID 1 to procd. procd mounts its
+  own `/tmp` at boot, and `/var/run/netns` is under it, so the health network
+  is read before the hand-over and moved by `/etc/init.d/vcpe-health` at boot
+  (`START=15`, before `unityd` at 20). OpenWrt's first boot runs
+  `unity-handover stop`: netifd, wpad and sysntpd stay stopped.
+- **Layers:** the image's BPI-R4 board layers are replaced by
+  `services/unity/container/openwrt` (the container's ports and radios, the
+  apps but the front panel's, and the clock left alone). The product is the
+  image's router (`config.product: router`).
+- **WebPA and WebConfig** run beside it, on the mgmt network, as in
+  `xb10.yaml`: Unity's wan reaches them through the BNG, whose DNS names
+  `webpa` (and its microservices) and `webconfig`. Unity has no WebPA or
+  WebConfig client of its own (TR-181 is outside Unity), so nothing
+  registers with them yet.
+- **Inside:** `podman exec -it unity-openwrt-unity-1 sh`, `logread -e unityd`,
+  `unity get model.upstream wan`, `/etc/init.d/unityd restart`.
+  `podman stop` sends SIGUSR2, procd's power-off.
 
 ## Network Fields
 
