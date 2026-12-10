@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Stage a running XB10's /nvram, /opt and boot-written /etc for the unity image.
+
+    scripts/stage-xb10-nvram [--container xb10-xb10-1] [--force]
+
+The XB10 (services/xb10) writes most of its configuration into /nvram while it
+boots and settles: utopia's syscfg database (secure/data/syscfg.db), PSM's
+backup (bbhm_bak_cfg.xml), P&M's partners' defaults and bootstrap, the RFC store
+XConf filled (secure/RFC), Telemetry's DCM response, the webconfig and USP
+agents' databases, Wi-Fi defaults, ... and writes a few files in /etc too (utopia's
+ripd.conf, ssmtp.conf and syslog.conf link, dibbler's radvd.conf, ...). The
+unity image has no RDK-B services to write them, so it takes them from a
+running XB10: this copies that container's /nvram and /opt, and the files in
+/etc it added or changed since it started (podman diff), into
+services/unity/container/xb10-nvram.tar, which
+services/unity/Containerfile unpacks at /. Bring up manifests/dev/xb10.yaml,
+let it settle (it checks for the files XConf's answers make), run this, and
+rebuild the unity image.
+
+Not copied:
+  /opt/rdk-sdk                    the dev image's SDK, not configuration
+  /nvram/log/                     that run's event and system logs
+  /nvram/dnsmasq.leases           that run's DHCP leases
+  /nvram/certs/devicecert_1.pk12  the Containerfile installs it from
+                                  container/pki (scripts/make-dev-pki)
+  /etc's run-time files that every container writes for itself, unity's
+  included: systemd's (machine-id, .updated, hwdb.bin), the user database's
+  (group, group-, .pwd.lock) and vCPE's runtime-init's (/etc/vcpe)
+
+Entries are stored as root's, with their modes and links, and a fixed time, so
+a new snapshot differs from the last only where the XB10's files do.
+"""
+import argparse, io, json, os, subprocess, sys, tarfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(REPO, "services", "unity", "container", "xb10-nvram.tar")
+SKIP_OPT = {"rdk-sdk"}
+SKIP = ("nvram/log", "nvram/dnsmasq.leases", "nvram/certs/devicecert_1.pk12",
+        "etc/machine-id", "etc/.updated", "etc/udev", "etc/group", "etc/group-",
+        "etc/.pwd.lock", "etc/vcpe")
+# Written once the XB10 has its XConf (RFC, DCM) answers and its services have
+# saved their state: a snapshot without them is of an XB10 that has not settled.
+SETTLED = (
+    "nvram/secure/data/syscfg.db",
+    "nvram/bbhm_bak_cfg.xml",
+    "nvram/partners_defaults.json",
+    "nvram/secure/RFC/tr181store.json",
+    "nvram/.t2persistentfolder/DCMresponse.txt",
+)
+
+
+def skipped(name):
+    return any(name == s or name.startswith(s + "/") for s in SKIP)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--container", default="xb10-xb10-1")
+    ap.add_argument("--force", action="store_true", help="stage it even if it has not settled")
+    a = ap.parse_args()
+
+    opt = subprocess.run(["podman", "exec", a.container, "ls", "-A", "/opt"],
+                         check=True, capture_output=True, text=True).stdout.split()
+    diff = json.loads(subprocess.run(["podman", "diff", "--format", "json", a.container],
+                                     check=True, capture_output=True, text=True).stdout)
+    # A changed directory is listed for any change inside it: only what was
+    # added (a new directory with all it holds) or a changed file or link.
+    etc = sorted(p.lstrip("/") for p in diff.get("added") or [] if p.startswith("/etc/"))
+    etc += sorted(p.lstrip("/") for p in diff.get("changed") or [] if p.startswith("/etc/"))
+    etc = [p for p in etc if not skipped(p)]
+    kinds = subprocess.run(["podman", "exec", a.container, "sh", "-c",
+                            'for p; do [ -d "/$p" ] && [ ! -L "/$p" ] && echo "$p"; done; exit 0', "-"] + etc,
+                           check=True, capture_output=True, text=True).stdout.split()
+    added = set(p.lstrip("/") for p in diff.get("added") or [])
+    etc = [p for p in etc if p not in kinds or p in added]
+    deleted = [p for p in diff.get("deleted") or [] if p.startswith("/etc/")]
+    if deleted:
+        print("not staged (the XB10 deleted them; the unity image keeps them): " + " ".join(deleted))
+    paths = ["nvram"] + ["opt/" + e for e in opt if e not in SKIP_OPT] + etc
+    raw = subprocess.run(["podman", "exec", a.container, "tar", "-cf", "-", "-C", "/"] + paths,
+                         check=True, capture_output=True).stdout
+
+    members = []
+    with tarfile.open(fileobj=io.BytesIO(raw)) as src:
+        for m in src:
+            name = m.name.lstrip("./").rstrip("/")
+            if not name or skipped(name):
+                continue
+            data = src.extractfile(m).read() if m.isfile() else None
+            m.name, m.uid, m.gid, m.uname, m.gname, m.mtime = name, 0, 0, "root", "root", 0
+            members.append((m, data))
+    names = {m.name for m, _ in members}
+    unsettled = [p for p in SETTLED if p not in names]
+    if unsettled and not a.force:
+        sys.exit("%s has not settled (no %s); wait, or --force" % (a.container, ", ".join("/" + p for p in unsettled)))
+
+    members.sort(key=lambda md: md[0].name)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as out:
+        for m, data in members:
+            out.addfile(m, io.BytesIO(data) if data is not None else None)
+    with open(OUT, "wb") as f:
+        f.write(buf.getvalue())
+    files = sum(1 for m, _ in members if m.isfile())
+    print("staged %d files, %d links, %d directories from %s:/nvram, /opt and /etc -> %s"
+          % (files, sum(1 for m, _ in members if m.issym()), sum(1 for m, _ in members if m.isdir()),
+             a.container, os.path.relpath(OUT, REPO)))
+
+
+if __name__ == "__main__":
+    main()

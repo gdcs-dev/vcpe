@@ -148,6 +148,9 @@ func prepare(ctx context.Context, openwrt bool) ([]string, error) {
 		}
 		secrets = unityboot.SecretsDir
 	}
+	if err := setRDKHostname(); err != nil {
+		return nil, err
+	}
 	if openwrt {
 		product, err := unityboot.OpenWrtProduct("/", os.Getenv("UNITY_PRODUCT"))
 		if err != nil {
@@ -164,6 +167,39 @@ func prepare(ctx context.Context, openwrt bool) ([]string, error) {
 		return nil, nil
 	}
 	return []string{"--secrets", secrets}, nil
+}
+
+// setRDKHostname names the container as the image's RDK-B configuration
+// names the gateway, as the XB10's utopia does at boot (unityboot.RDKHostname):
+// the kernel's hostname, /etc/hostname (which systemd reads), and the
+// runtime's /etc/hosts entry for the container's own address. An image whose
+// configuration names none keeps the runtime's name.
+func setRDKHostname() error {
+	name, err := unityboot.RDKHostname("/")
+	if err != nil || name == "" {
+		return err
+	}
+	old, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	if err := sethostname(name); err != nil {
+		return fmt.Errorf("set the hostname to %s (%s): %w", name, unityboot.RDKSystemDefaults, err)
+	}
+	if err := os.WriteFile("/etc/hostname", []byte(name+"\n"), 0o644); err != nil {
+		return err
+	}
+	if hosts, err := os.ReadFile("/etc/hosts"); err == nil {
+		if renamed := unityboot.RenameHosts(string(hosts), old, name); renamed != string(hosts) {
+			if err := os.WriteFile("/etc/hosts", []byte(renamed), 0o644); err != nil {
+				return err
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	fmt.Printf("runtime-init-unity: hostname %s (was %s), from %s\n", name, old, unityboot.RDKSystemDefaults)
+	return nil
 }
 
 // execCommand replaces this process (PID 1) with argv.

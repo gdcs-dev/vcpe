@@ -44,9 +44,11 @@ var defaultLANAddress = netip.MustParsePrefix("192.168.1.1/24")
 
 var leasePattern = regexp.MustCompile(`^[1-9][0-9]*[smhd]$`)
 
-// BoardHostname is unity-image's hostname (the BSP's /etc/hostname on the
-// BPI-R4), which the container takes for parity: the runtime sets a
-// container's hostname, so the image cannot.
+// BoardHostname is the name the runtime gives the container: the BPI-R4's
+// (the BSP's /etc/hostname), which the OpenWrt image keeps. An image with
+// the RDK-B configuration (meta-rdk-container's unity-container-image) renames
+// itself as it starts, as the XB10 does, from utopia's system defaults'
+// $hostname (runtime-init-unity; unityboot.RDKHostname): Docsis-Gateway.
 const BoardHostname = "Filogic-GW"
 
 // startupContractPath is where the container finds its startup contract.

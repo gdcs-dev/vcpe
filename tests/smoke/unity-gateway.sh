@@ -90,8 +90,10 @@ wait_for 'unity healthy in vcpe status' sh -c "'$vcpe_bin' status --name $name |
 # As on the board: Unity takes its time from the BNG's NTP server (DHCP option
 # 42) and raises no health signal, its three lan ports all present.
 wait_for "Unity's time from the BNG" sh -c "! podman exec $unity unity --socket /run/unity/api.sock get core.health | grep -q 'code: '"
-[[ "$(podman exec "$unity" hostname)" == Filogic-GW ]] || {
-    echo "unity gateway smoke: the hostname is not the board's (Filogic-GW)" >&2
+# As the XB10 is: named by its RDK-B configuration (utopia's $hostname).
+rdk_hostname=$(podman exec "$unity" sed -n 's/^\$hostname=//p' /etc/utopia/system_defaults)
+[[ -n "$rdk_hostname" && "$(podman exec "$unity" hostname)" == "$rdk_hostname" ]] || {
+    echo "unity gateway smoke: the hostname is not the RDK-B configuration's ($rdk_hostname)" >&2
     exit 1
 }
 

@@ -253,9 +253,11 @@ address from the BNG by DHCP, and it bridges its lan ports into its home
 network, which it serves with DHCP and DNS (192.168.1.1/24, pool
 .100–.249) and NATs to the wan. `manifests/dev/unity.yaml` is a BNG and
 Unity as the BPI-R4 has it: three lan ports, the radios' names (`radio0` to
-`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), its hostname
-`Filogic-GW`, and its time from the BNG, whose DHCP names its NTP server
-(`ntp-servers`, option 42). A client joins the SSID on the 5 GHz radio (its
+`radio2`, 2.4, 5 and 6 GHz) and the router's SSID (`Unity`), and its time
+from the BNG, whose DHCP names its NTP server (`ntp-servers`, option 42). Its
+hostname is the XB10's, `Docsis-Gateway`: as the XB10 does when it boots, it
+names itself from its RDK-B configuration (utopia's `$hostname`). The OpenWrt
+image (`manifests/dev/unity-openwrt.yaml`) keeps the BPI-R4's, `Filogic-GW`. A client joins the SSID on the 5 GHz radio (its
 `medium` picks the radio); a wired one may join any lan port.
 
 The image is `ghcr.io/gdcs-dev/unity`, as the other services' are, built from
