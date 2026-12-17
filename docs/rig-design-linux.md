@@ -63,10 +63,10 @@ natively.
                      │ trunk: every slot VLAN, mgmt
           MikroTik CRS328 (as in the Mac design: slots, stations, power strip, console Pi)
                      │
-   Mac: an Apple Wi-Fi station and your desk machine; it reaches the rig over SSH
+   Mac: an Apple Wi-Fi station and a desk machine; it reaches the rig over SSH
 ```
 
-On GitHub the same picture is drawn from this block. Dotted lines aren't drawn for Wi-Fi: the netns radios, the stations and the iPhones join the boards' APs over the air.
+Wi-Fi links aren't drawn: the netns radios, the stations and the iPhones join the boards' APs over the air.
 
 ```mermaid
 flowchart TB
@@ -348,8 +348,8 @@ are the same. From a running Mac rig:
 5. **Move the host services:** controller.py, TFTP, netconsole, unity-iperf.
    Each slot keeps its 10.4x/10.6x addresses, now on shims.
 6. **Retire the Mac's rig role:** remove its socket_vmnet daemon and vcpe
-   relays (your sudo and OK), and free `ether1`–`ether3`. The Mac stays a Wi-Fi
-   station and your desk machine.
+   relays (needs sudo), and free `ether1`–`ether3`. The Mac stays a Wi-Fi
+   station and a desk machine.
 
 Rollback at any step: the switch's trunk goes back to `ether1` and the Mac
 deployment comes back up.
@@ -388,10 +388,10 @@ S2, S4 and S7 don't apply on this host.
 - Intel or AMD? AMD gives 16 full cores but no BE200. Intel gives the
   P/E split that § 7 relies on.
 - 64 GB now and 128 GB when DDR5 prices fall, or 128 GB now?
-- Does the workstation also become your daily Linux desktop, or stay a
+- Does the workstation also become a daily Linux desktop, or stay a
   headless bench machine? That decides its GPU, noise and placement.
-- Where do Claude Code sessions run: on the workstation itself, or on the
-  Mac over SSH?
+- Where does day-to-day development (editors, coding agents) run: on the
+  workstation itself, or on the Mac over SSH?
 - What happens to the HP workstation: an extra station, or retired?
 - Is a second 10G trunk (`rig1`) worth configuring, or does it stay a
   direct peer for the R4's SFP+?

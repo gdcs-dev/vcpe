@@ -84,7 +84,7 @@ are trunks.
    power strip: one switched outlet per board; the switch, Mac and console Pi on unswitched power
 ```
 
-On GitHub the same picture is drawn from this block. Dotted lines aren't drawn for Wi-Fi: en0, the stations and the iPhones join the boards' APs over the air.
+Wi-Fi links aren't drawn: en0, the stations and the iPhones join the boards' APs over the air.
 
 ```mermaid
 flowchart TB
@@ -306,8 +306,8 @@ Both are on the mgmt VLAN, so neither adds USB to the Mac:
 - **Power: a managed power strip.** Each board's power brick goes in its own
   switched outlet. The strip is on the mgmt VLAN with a local API and no
   cloud. That works the same for every board, the R4's 12 V brick included,
-  with no splitters and no power budget to watch. It replaces "the user
-  power-cycled it", which the C7 kexec work and the BE14 wedge needed. Verb:
+  with no splitters and no power budget to watch. It replaces power-cycling
+  by hand, which the C7 kexec work and the BE14 wedge needed. Verb:
   `vcpe rig power cycle s2`.
   - **Always on:** the switch, the Mac and the console Pi are not on switched
     outlets (or are locked on), so a mistaken "cycle all" can't cut the rig
@@ -488,7 +488,7 @@ ISP and a LAN with clients. Per image:
   host-side services (TFTP, unity-iperf, the controller) move into each
   slot's deployment as containers? Moving them would free D2 of slot VLANs
   entirely.
-- Wi-Fi: how many iPhone 11s become stations, and do any of your own phones join scripted runs, or stay manual? (§ 15)
+- Wi-Fi: how many iPhone 11s become stations, and do any personal phones join scripted runs, or stay manual? (§ 15)
 - RF isolation between slots: the R4 and the C7 already collided on 5 GHz
   channel 149. Should the rig own per-slot channels, or provide shielded
   boxes?
@@ -620,7 +620,7 @@ Rollback at any step: put the cables back (en10 → R4 `wan`, en13 → R4
    - Boot RouterOS v7 (not SwOS) and update to the current stable release.
    - Import the bench script. Check the `H` flags.
    - Export the result (`/export file=…`) and commit it beside the manifests.
-2. **The Mac's network settings (you; they need admin):**
+2. **The Mac's network settings (need admin rights):**
    - Create `rig-mgmt`, `rig-s1` and `rig-s1-lan` on en12.
    - Check that en12 is first in the service order and that `route get
      default` still goes out en12 (spike S1).
@@ -652,7 +652,7 @@ Rollback at any step: put the cables back (en10 → R4 `wan`, en13 → R4
    - A cable pull: `ether5` disabled for 10 s, the board re-leases.
 7. **Retire:** unplug the en13 and en14 adapters. Uninstalling
    `local.unity-rig.socket_vmnet.en13` and dropping en13 from vcpe's
-   `adapters` list need your sudo and OK.
+   `adapters` list need sudo.
 8. **Slot 2** (the C7) next: ether9/ether10, deployment `rig-s2` (§ 9),
    `rig-s2` on the Mac. To chain it behind the R4, set ether9's PVID to 901.
 
@@ -670,7 +670,7 @@ Rollback at any step: put the cables back (en10 → R4 `wan`, en13 → R4
 | RDK management: WebPA, WebConfig, mgmt port | RDK-B | boardrig's webpa/webconfig on mgmt (exists); lan3 on VLAN 130 | yes |
 | EasyMesh wired backhaul | Unity OS, OpenWrt | Two boards' ports in one link VLAN | yes |
 | Wi-Fi throughput and rate tests | all | Mac (Apple, 160 MHz) and sta-ts (Intel, 320 MHz), one at a time, settled; server at the slot WAN | yes |
-| Several clients at once (DHCP, fairness, band steering, association limits) | all | Mac + sta-ts + sta-pi4 + iPhone 11s (+ phones by hand) | yes, except your own phones |
+| Several clients at once (DHCP, fairness, band steering, association limits) | all | Mac + sta-ts + sta-pi4 + iPhone 11s (+ phones by hand) | yes, except personal phones |
 | Older-client compatibility | all | sta-pi4's and the RPi 3B+'s built-in Wi-Fi 5 1×1 (and pinned to 2.4 GHz, for a 2.4 GHz-only client) | yes |
 | Roaming and BSS transition (802.11k/v/r) | Unity OS, OpenWrt | Two APs (R4 + C7, or a second R4) with sta-ts scripted by `wpa_cli`; the Mac shows Apple's own policy | yes (sta-ts) |
 | Over-the-air captures | all | A spare card in monitor mode (the MT7925 kit in sta-ts, or a USB stick on a Pi) | yes |
@@ -698,7 +698,7 @@ So the rig adds Linux stations, each controlled over Ethernet from the Mac.
 | **sta-pi4** | RPi4 | Built-in CYW43455: Wi-Fi 5, 1×1, 2.4 + 5 GHz. Later an **MT7925 USB stick** (Wi-Fi 7, MediaTek) | An older client now; a second Wi-Fi 7 client (a different vendor from Intel and Apple) later | The built-in radio's firmware does most of the stack itself (`brcmfmac`), so control is limited. The stick needs `mt7925u`, kernel 6.7+ (spike S10). PoE HAT from the CRS328 |
 | **pi3** (not a station by default) | RPi 3B+ | Built-in CYW43455: Wi-Fi 5, 1×1, 2.4 + 5 GHz (the same chip as the RPi4) | The rig's console server (§ 7); on demand, an extra older client for tests with several clients at once | Ethernet runs over USB 2 (~300 Mbit/s), which is fine for control. Its Wi-Fi traffic and the USB-serial consoles share that USB 2 bus, so keep test traffic light while it serves consoles |
 | **iph-1, iph-2, …** | Spare iPhone 11s | Wi-Fi 6, 2×2, 2.4 + 5 GHz only (no 6 GHz), 80 MHz | The real iOS client: private Wi-Fi addresses, iOS roaming (802.11k/v/r), power save, captive-portal checks; extra clients for tests with several at once | Controlled over USB from the Mac, below. No 6 GHz and no Wi-Fi 7 |
-| **phones** | Your own Wi-Fi 7 phones | Varies | Manual interoperability checks | Not scripted |
+| **phones** | Personal Wi-Fi 7 phones | Varies | Manual interoperability checks | Not scripted |
 
 The **reRouter CM4 is not a station**: it stays the slot 4 router under
 test. With a USB stick it could be one, but the RPi4 does that job without
